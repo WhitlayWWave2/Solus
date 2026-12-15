@@ -52,8 +52,8 @@ class SecurityExplainerTest {
     fun buildPromptHasTurnsVerdictAndFindingCodes() {
         val prompt = SecurityExplainer.buildPrompt(report(verdict = Verdict.Review))
 
-        assertTrue(prompt.startsWith("<start_of_turn>user\n"))
-        assertTrue(prompt.endsWith("<start_of_turn>model\n"))
+        assertTrue(SecurityExplainer.wrapGemmaTurns(prompt).startsWith("<start_of_turn>user\n"))
+        assertTrue(SecurityExplainer.wrapGemmaTurns(prompt).endsWith("<start_of_turn>model\n"))
         assertTrue(prompt.contains("Verdict: Review"))
         assertTrue(prompt.contains("TEMPLATE_URL"))
         assertTrue(prompt.contains("HUGE_METADATA"))

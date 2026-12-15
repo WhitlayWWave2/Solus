@@ -1,10 +1,24 @@
 package com.shounak.localmeshai.security
 
 import android.content.Context
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.google.mediapipe.tasks.genai.llminference.ProgressListener
 import com.shounak.localmeshai.ai.BenchmarkAdmission
+import com.shounak.localmeshai.ai.LiteRtStreamAdapter
+import com.shounak.localmeshai.ai.RuntimeExecutionPolicy
+import com.shounak.localmeshai.ai.createLiteRtConversationSafely
+import com.shounak.localmeshai.utils.ChatRuntimePolicy
+import com.shounak.localmeshai.utils.InferenceBackend
+import com.shounak.localmeshai.utils.LiteRtRuntimeCache
+import java.io.File
 import com.shounak.localmeshai.models.ModelInfo
 import com.shounak.localmeshai.models.ModelStatus
 import kotlinx.coroutines.CancellationException
@@ -50,8 +64,12 @@ object SecurityExplainer {
             "<<<DATA\n" +
             template + "\n" +
             "DATA>>>"
-        return "<start_of_turn>user\n" + body + "<end_of_turn>\n<start_of_turn>model\n"
+        return body
     }
+
+    /** Raw Gemma turn wrapping, needed only for MediaPipe (LiteRT-LM applies the bundle's own template). */
+    fun wrapGemmaTurns(body: String): String =
+        "<start_of_turn>user\n" + body + "<end_of_turn>\n<start_of_turn>model\n"
 
     /** Repeats the replacement until no end marker is left, so overlapping markers cannot survive. */
     private fun neutraliseData(text: String): String {
@@ -63,41 +81,88 @@ object SecurityExplainer {
     }
 
     suspend fun explain(context: Context, model: ModelInfo, report: SecurityReport): String {
-        val prompt = buildPrompt(report)
+        val body = buildPrompt(report)
+        val path = requireNotNull(model.localPath)
+        val fileName = File(path).name
         return withContext(Dispatchers.IO) {
             BenchmarkAdmission.run(model.id) {
-                val options = LlmInference.LlmInferenceOptions.builder()
-                    .setModelPath(requireNotNull(model.localPath))
-                    .setMaxTokens(MAX_TOKENS)
-                    .setMaxTopK(TOP_K)
-                    .setPreferredBackend(LlmInference.Backend.CPU)
-                    .build()
-                val inference = LlmInference.createFromOptions(context, options)
-                try {
-                    val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                        .setTopK(TOP_K)
-                        .setTopP(TOP_P)
-                        .setTemperature(TEMPERATURE)
-                        .build()
-                    val session = LlmInferenceSession.createFromOptions(inference, sessionOptions)
-                    try {
-                        session.addQueryChunk(prompt)
-                        val future = session.generateResponseAsync(ProgressListener<String> { _, _ -> })
-                        val text = try {
-                            runInterruptible { future.get() }
-                        } catch (e: CancellationException) {
-                            runCatching { session.cancelGenerateResponseAsync() }
-                            future.cancel(true)
-                            throw e
-                        }
-                        text.orEmpty().trim().take(MAX_OUTPUT_CHARS)
-                    } finally {
-                        runCatching { session.close() }
-                    }
-                } finally {
-                    runCatching { inference.close() }
+                val text = if (ChatRuntimePolicy.shouldUseLiteRtLmConversation(fileName, model.id)) {
+                    explainWithLiteRtLm(context, model.id, path, body)
+                } else {
+                    explainWithMediaPipe(context, path, wrapGemmaTurns(body))
                 }
+                text.trim().take(MAX_OUTPUT_CHARS)
             }
+        }
+    }
+
+    /** Same engine setup as NonGgufBenchmarkRunner's LiteRT-LM path (CPU, runtime cache dir). */
+    @OptIn(ExperimentalApi::class)
+    private suspend fun explainWithLiteRtLm(context: Context, modelId: String, path: String, body: String): String {
+        val cacheDir = LiteRtRuntimeCache.prepare(context, modelId, InferenceBackend.LITERT_CPU, path)
+        val engine = Engine(
+            EngineConfig(
+                modelPath = path,
+                backend = Backend.CPU(RuntimeExecutionPolicy.liteRtCpuThreads(context, modelId)),
+                maxNumTokens = MAX_TOKENS,
+                cacheDir = cacheDir.absolutePath
+            )
+        )
+        try {
+            engine.initialize()
+            val config = ConversationConfig(
+                maxOutputToken = 256,
+                thinkingConfig = ThinkingConfig(enableThinking = false),
+                extraContext = mapOf("enable_thinking" to false)
+            )
+            val conversation = createLiteRtConversationSafely(engine, config, tag = "SecurityExplainer")
+            try {
+                val adapter = LiteRtStreamAdapter(requestId = "security-explainer")
+                conversation.sendMessageAsync(Message.user(body), adapter)
+                return try {
+                    adapter.awaitDone().answerText
+                } catch (e: CancellationException) {
+                    runCatching { conversation.cancelProcess() }
+                    throw e
+                }
+            } finally {
+                runCatching { conversation.close() }
+            }
+        } finally {
+            runCatching { engine.close() }
+        }
+    }
+
+    private suspend fun explainWithMediaPipe(context: Context, path: String, prompt: String): String {
+        val options = LlmInference.LlmInferenceOptions.builder()
+            .setModelPath(path)
+            .setMaxTokens(MAX_TOKENS)
+            .setMaxTopK(TOP_K)
+            .setPreferredBackend(LlmInference.Backend.CPU)
+            .build()
+        val inference = LlmInference.createFromOptions(context, options)
+        try {
+            val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                .setTopK(TOP_K)
+                .setTopP(TOP_P)
+                .setTemperature(TEMPERATURE)
+                .build()
+            val session = LlmInferenceSession.createFromOptions(inference, sessionOptions)
+            try {
+                session.addQueryChunk(prompt)
+                val future = session.generateResponseAsync(ProgressListener<String> { _, _ -> })
+                return try {
+                    runInterruptible { future.get() }.orEmpty()
+                } catch (e: CancellationException) {
+                    runCatching { session.cancelGenerateResponseAsync() }
+                    future.cancel(true)
+                    throw e
+                }
+            } finally {
+                runCatching { session.close() }
+            }
+        } finally {
+            runCatching { inference.close() }
         }
     }
 }

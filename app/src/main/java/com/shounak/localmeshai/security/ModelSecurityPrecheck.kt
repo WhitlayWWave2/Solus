@@ -65,7 +65,7 @@ object ModelSecurityPrecheck {
         }
         val scanned = ModelSecurityScanner.scan(buildScanInput(model, gguf))
         val all = scanned.findings + extra
-        SecurityReport(verdict = verdictOf(all), findings = all)
+        SecurityReport(verdict = verdictOf(all), findings = all, chatTemplate = scanned.chatTemplate)
     }
 
     /** Result used by the UI when the check itself fails unexpectedly. */
