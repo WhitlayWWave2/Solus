@@ -22,6 +22,7 @@ import com.shounak.localmeshai.ui.components.assessModelFit
 import com.shounak.localmeshai.advisor.DeviceProfile
 import com.shounak.localmeshai.advisor.DeviceProfiler
 import com.shounak.localmeshai.advisor.FitLevel
+import com.shounak.localmeshai.advisor.ModelFit
 import com.shounak.localmeshai.ui.components.SlidingGlassTab
 import com.shounak.localmeshai.ui.components.SlidingGlassTabs
 import androidx.compose.animation.core.Spring
@@ -2140,7 +2141,10 @@ fun ModelItem(
     val itemShape = MaterialTheme.shapes.large
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val fit = remember(device, model) { device?.let { assessModelFit(model, it) } }
+    // The RAM estimate can read model headers from disk; keep it off the main thread.
+    val fit = produceState<ModelFit?>(null, device, model) {
+        value = device?.let { profile -> withContext(Dispatchers.IO) { assessModelFit(model, profile) } }
+    }.value
     var showFitDialog by remember { mutableStateOf(false) }
     var relinkError by remember { mutableStateOf<String?>(null) }
     val relinkLauncher = rememberLauncherForActivityResult(

@@ -15,7 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,10 +27,15 @@ import com.shounak.localmeshai.advisor.ModelFit
 import com.shounak.localmeshai.advisor.ModelFitScorer
 import com.shounak.localmeshai.advisor.UseCase
 import com.shounak.localmeshai.models.ModelInfo
+import com.shounak.localmeshai.models.ModelStatus
 import com.shounak.localmeshai.utils.GlassDispersionCard
 import com.shounak.localmeshai.utils.ModelMemoryAssessment
 import dev.chrisbanes.haze.HazeState
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val UNAVAILABLE_STATUSES = setOf(ModelStatus.ComingSoon, ModelStatus.Blocked, ModelStatus.NeedsConversion)
 
 /** Production RAM estimate for the advisor: the same math as Solus' load guard (advice only). */
 private val advisorEstimate: (ModelInfo, Int) -> Double? = { model, contextTokens ->
@@ -50,13 +55,18 @@ internal fun ModelAdvisorCard(
     modifier: Modifier = Modifier
 ) {
     var useCase by rememberSaveable { mutableStateOf(UseCase.Chat) }
-    val topPicks = remember(device, models, useCase) {
-        device?.let { profile ->
-            ModelFitScorer.rank(models, useCase, profile, advisorEstimate)
-                .filter { it.level != FitLevel.DoesNotFit && it.level != FitLevel.Unknown }
-                .take(3)
+    // Only models the user can actually get; keyed on ids+status so recomposition doesn't re-rank.
+    val candidates = models.filter { it.status !in UNAVAILABLE_STATUSES }
+    val candidatesKey = candidates.map { it.id to it.status }
+    val topPicks = produceState(emptyList<ModelFit>(), device, candidatesKey, useCase) {
+        value = device?.let { profile ->
+            withContext(Dispatchers.IO) {
+                ModelFitScorer.rank(candidates, useCase, profile, advisorEstimate)
+                    .filter { it.level != FitLevel.DoesNotFit && it.level != FitLevel.Unknown }
+                    .take(3)
+            }
         }.orEmpty()
-    }
+    }.value
     val deviceLine = device?.let {
         String.format(
             Locale.US,
