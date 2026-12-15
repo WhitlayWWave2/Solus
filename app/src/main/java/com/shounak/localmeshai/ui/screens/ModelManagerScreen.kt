@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import com.shounak.localmeshai.ui.components.GlassActionButton
 import com.shounak.localmeshai.ui.components.GlassContentDialog
+import com.shounak.localmeshai.ui.components.LocalSecurityGate
+import com.shounak.localmeshai.ui.components.SecurityGateHost
 import com.shounak.localmeshai.ui.components.FitDetailsDialog
 import com.shounak.localmeshai.ui.components.ModelAdvisorCard
 import com.shounak.localmeshai.ui.components.assessModelFit
@@ -661,7 +663,9 @@ fun ModelManagerScreen(
         isSearchExpanded = false
     }
 
+    SecurityGateHost(hazeState = hazeState, huggingFaceToken = huggingFaceToken) {
     CompositionLocalProvider(LocalModelRenameController provides renameController) {
+        val securityGate = LocalSecurityGate.current
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -807,10 +811,10 @@ fun ModelManagerScreen(
                                         mainViewModel.tryModelAnyway(model.id)
                                         onGoToChat?.invoke()
                                     } else {
-                                        mainViewModel.startDownload(model.id)
+                                        securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                                     }
                                 }
-                                else -> mainViewModel.startDownload(model.id)
+                                else -> securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                             }
                         },
                         onPause = { mainViewModel.pauseDownload(model.id) },
@@ -879,7 +883,7 @@ fun ModelManagerScreen(
                         if (model.status == ModelStatus.Paused || model.status == ModelStatus.Failed) {
                             mainViewModel.resumeDownload(model.id)
                         } else if (model.status == ModelStatus.Blocked && model.localPath == null && !model.isStorageImport) {
-                            mainViewModel.startDownload(model.id)
+                            securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         } else if (model.localPath != null || model.isStorageImport) {
                             val targetPath = model.localPath ?: model.id
                             if (model.isMultimodal) {
@@ -954,7 +958,7 @@ fun ModelManagerScreen(
                         } else if (model.status == ModelStatus.Paused || model.status == ModelStatus.Failed) {
                             mainViewModel.resumeDownload(model.id)
                         } else {
-                            mainViewModel.startDownload(model.id)
+                            securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         }
                     },
                     onPause = { mainViewModel.pauseDownload(model.id) },
@@ -1008,7 +1012,7 @@ fun ModelManagerScreen(
                         } else if (model.status == ModelStatus.Paused || model.status == ModelStatus.Failed) {
                             mainViewModel.resumeDownload(model.id)
                         } else {
-                            mainViewModel.startDownload(model.id)
+                            securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         }
                     },
                     onPause = { mainViewModel.pauseDownload(model.id) },
@@ -1057,7 +1061,7 @@ fun ModelManagerScreen(
                         } else if (model.status == ModelStatus.Paused || model.status == ModelStatus.Failed) {
                             mainViewModel.resumeDownload(model.id)
                         } else {
-                            mainViewModel.startDownload(model.id)
+                            securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         }
                     },
                     onPause = { mainViewModel.pauseDownload(model.id) },
@@ -1106,7 +1110,7 @@ fun ModelManagerScreen(
                         } else if (model.status == ModelStatus.Paused || model.status == ModelStatus.Failed) {
                             mainViewModel.resumeDownload(model.id)
                         } else {
-                            mainViewModel.startDownload(model.id)
+                            securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         }
                     },
                     onPause = { mainViewModel.pauseDownload(model.id) },
@@ -1158,7 +1162,7 @@ fun ModelManagerScreen(
                                 }
                             }
                             model.status == ModelStatus.Paused || model.status == ModelStatus.Failed -> mainViewModel.resumeDownload(model.id)
-                            else -> mainViewModel.startDownload(model.id)
+                            else -> securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         }
                     },
                     onPause = { mainViewModel.pauseDownload(model.id) },
@@ -1207,7 +1211,7 @@ fun ModelManagerScreen(
                             mainViewModel.tryModelAnyway(model.id)
                             onGoToChat?.invoke()
                         } else {
-                            mainViewModel.startDownload(model.id)
+                            securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)
                         }
                     },
                     onPause = { mainViewModel.pauseDownload(model.id) },
@@ -1248,7 +1252,7 @@ fun ModelManagerScreen(
                     isRemoving = mainViewModel.removingModelIds.contains(model.id),
                     isCancelling = mainViewModel.cancellingModelIds.contains(model.id),
                     onOpenPage = model.modelPageUrl?.let { url -> { openUrl(context, url) } },
-                    onAction = { mainViewModel.startDownload(model.id) },
+                    onAction = { securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id) },
                     onPause = { mainViewModel.pauseDownload(model.id) },
                     onCancel = { mainViewModel.cancelDownload(model.id) },
                     onDelete = null,
@@ -1279,7 +1283,7 @@ fun ModelManagerScreen(
                     isRemoving = mainViewModel.removingModelIds.contains(model.id),
                     isCancelling = mainViewModel.cancellingModelIds.contains(model.id),
                     onOpenPage = model.modelPageUrl?.let { url -> { openUrl(context, url) } },
-                    onAction = { mainViewModel.startDownload(model.id) },
+                    onAction = { securityGate?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id) },
                     onPause = { mainViewModel.pauseDownload(model.id) },
                     onCancel = { mainViewModel.cancelDownload(model.id) },
                     onDelete = null,
@@ -1446,6 +1450,7 @@ fun ModelManagerScreen(
     }
     }
 }
+    }
 }
 
 @Composable
