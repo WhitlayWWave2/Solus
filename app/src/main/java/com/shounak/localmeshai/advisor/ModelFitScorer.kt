@@ -29,6 +29,7 @@ object ModelFitScorer {
     private const val IDEAL_MIN_CONTEXT = 2048
     private const val TPS_FULL_SCORE = 20.0
     private const val CODE_BONUS = 0.15
+    private const val PREFERRED_STYLE_BONUS = 0.15
 
     private const val NEEDS_REASON = "Needs ~%.1f GB of your %.1f GB model budget"
     private const val CONTEXT_REASON = "Runs with %,d-token context"
@@ -59,12 +60,13 @@ object ModelFitScorer {
         measuredTps: (ModelInfo) -> Double? = { null }
     ): ModelFit {
         val budget = budgetGiB(device.totalRamGiB)
+        val styles = ModelStyle.detect(model)
         val candidates = contextCandidates(declaredContext(model))
         val requirements = candidates.associateWith { ctx ->
             estimate(model, ctx)?.takeIf { it.isFinite() && it >= 0.0 }
         }
         val smallestRequired = requirements.values.filterNotNull().minOrNull()
-            ?: return unknownFit(model, budget)
+            ?: return unknownFit(model, budget, styles)
 
         val chosen = if (budget > 0.0) {
             candidates.firstNotNullOfOrNull { ctx ->
@@ -87,7 +89,8 @@ object ModelFitScorer {
                 reasons = listOf(
                     String.format(Locale.US, NEEDS_REASON, smallestRequired, budget),
                     TOO_BIG_REASON
-                )
+                ),
+                styles = styles
             )
         }
 
@@ -134,7 +137,8 @@ object ModelFitScorer {
                 String.format(Locale.US, NEEDS_REASON, required, budget),
                 String.format(Locale.US, CONTEXT_REASON, contextTokens),
                 speedReason
-            )
+            ),
+            styles = styles
         )
     }
 
@@ -148,29 +152,40 @@ object ModelFitScorer {
                 else -> false
             }
             UseCase.Vision -> task == ModelTask.VisionLanguage || model.supportsVisionInput || model.supportsVision
+            UseCase.Multimodal -> model.isMultimodal || (model.supportsVision && model.supportsAudio)
             UseCase.Voice -> task == ModelTask.SpeechRecognition || model.supportsAudioInput || model.supportsAudio
         }
     }
 
-    /** Matching models, assessed and ordered by score (highest first). Unknown-size models go last. */
+    /**
+     * Matching models, assessed and ordered by score (highest first). Unknown-size models go last.
+     * [preferredStyle] adds a bonus to runnable fits carrying that style; [styleFilter], when non-empty,
+     * keeps only models whose detected styles intersect it.
+     */
     fun rank(
         models: List<ModelInfo>,
         useCase: UseCase,
         device: DeviceProfile,
         estimate: (ModelInfo, Int) -> Double?,
-        measuredTps: (ModelInfo) -> Double? = { null }
+        measuredTps: (ModelInfo) -> Double? = { null },
+        preferredStyle: ModelStyle? = null,
+        styleFilter: Set<ModelStyle> = emptySet()
     ): List<ModelFit> =
         models
             .filter { matches(it, useCase) }
             .map { model ->
                 val fit = assess(model, device, estimate, measuredTps)
                 val runnable = fit.level != FitLevel.DoesNotFit && fit.level != FitLevel.Unknown
+                var score = fit.score
                 if (useCase == UseCase.Code && runnable && isCoderModel(model)) {
-                    fit.copy(score = fit.score + CODE_BONUS)
-                } else {
-                    fit
+                    score += CODE_BONUS
                 }
+                if (runnable && preferredStyle != null && preferredStyle in fit.styles) {
+                    score += PREFERRED_STYLE_BONUS
+                }
+                fit.copy(score = score)
             }
+            .filter { styleFilter.isEmpty() || it.styles.any { style -> style in styleFilter } }
             .sortedWith(compareBy<ModelFit>({ it.level == FitLevel.Unknown }, { -it.score }))
 
     private fun declaredContext(model: ModelInfo): Int? =
@@ -181,7 +196,7 @@ object ModelFitScorer {
     private fun isCoderModel(model: ModelInfo): Boolean =
         model.name.contains("code", ignoreCase = true) || model.description.contains("code", ignoreCase = true)
 
-    private fun unknownFit(model: ModelInfo, budget: Double): ModelFit = ModelFit(
+    private fun unknownFit(model: ModelInfo, budget: Double, styles: Set<ModelStyle>): ModelFit = ModelFit(
         model = model,
         level = FitLevel.Unknown,
         requiredGiB = null,
@@ -190,6 +205,7 @@ object ModelFitScorer {
         tokensPerSec = null,
         speedMeasured = false,
         score = 0.0,
-        reasons = listOf(UNKNOWN_REASON)
+        reasons = listOf(UNKNOWN_REASON),
+        styles = styles
     )
 }

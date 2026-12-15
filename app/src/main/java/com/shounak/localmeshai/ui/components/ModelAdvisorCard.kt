@@ -25,6 +25,7 @@ import com.shounak.localmeshai.advisor.DeviceProfile
 import com.shounak.localmeshai.advisor.FitLevel
 import com.shounak.localmeshai.advisor.ModelFit
 import com.shounak.localmeshai.advisor.ModelFitScorer
+import com.shounak.localmeshai.advisor.ModelStyle
 import com.shounak.localmeshai.advisor.UseCase
 import com.shounak.localmeshai.models.ModelInfo
 import com.shounak.localmeshai.models.ModelStatus
@@ -55,13 +56,28 @@ internal fun ModelAdvisorCard(
     modifier: Modifier = Modifier
 ) {
     var useCase by rememberSaveable { mutableStateOf(UseCase.Chat) }
+    // Selected style names (List<String> so it survives rememberSaveable); multi-select filter.
+    var styleFilterNames by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val styleFilter: Set<ModelStyle> = styleFilterNames
+        .mapNotNull { name -> ModelStyle.entries.firstOrNull { it.name == name } }
+        .toSet()
+    var preferredStyle by rememberSaveable { mutableStateOf<ModelStyle?>(null) }
     // Only models the user can actually get; keyed on ids+status so recomposition doesn't re-rank.
     val candidates = models.filter { it.status !in UNAVAILABLE_STATUSES }
     val candidatesKey = candidates.map { it.id to it.status }
-    val topPicks = produceState(emptyList<ModelFit>(), device, candidatesKey, useCase) {
+    val topPicks = produceState(emptyList<ModelFit>(), device, candidatesKey, useCase, styleFilter, preferredStyle) {
+        val prefer = preferredStyle
+        val filter = styleFilter
         value = device?.let { profile ->
             withContext(Dispatchers.IO) {
-                ModelFitScorer.rank(candidates, useCase, profile, advisorEstimate)
+                ModelFitScorer.rank(
+                    candidates,
+                    useCase,
+                    profile,
+                    advisorEstimate,
+                    preferredStyle = prefer,
+                    styleFilter = filter
+                )
                     .filter { it.level != FitLevel.DoesNotFit && it.level != FitLevel.Unknown }
                     .take(3)
             }
@@ -117,6 +133,37 @@ internal fun ModelAdvisorCard(
                     )
                 }
             }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModelStyle.entries.forEach { style ->
+                    val selected = style in styleFilter
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            styleFilterNames = if (selected) {
+                                styleFilterNames - style.name
+                            } else {
+                                styleFilterNames + style.name
+                            }
+                        },
+                        label = { Text(style.label) }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start
+            ) {
+                TextButton(onClick = {
+                    val cycle: List<ModelStyle?> = listOf(null) + ModelStyle.entries
+                    preferredStyle = cycle[(cycle.indexOf(preferredStyle) + 1) % cycle.size]
+                }) {
+                    Text("Preferred style: ${preferredStyle?.label ?: "Any"}")
+                }
+            }
             if (device != null) {
                 if (topPicks.isEmpty()) {
                     Text(
@@ -126,9 +173,16 @@ internal fun ModelAdvisorCard(
                     )
                 } else {
                     topPicks.forEach { fit ->
-                        val speed = fit.tokensPerSec?.let { String.format(Locale.US, " — ≈%.0f tok/s", it) }.orEmpty()
+                        val speed = fit.tokensPerSec?.let { String.format(Locale.US, "≈%.0f tok/s", it) }
+                        val styleText = fit.styles.sortedBy { it.ordinal }.joinToString(", ") { it.label }
+                        val line = listOfNotNull(
+                            fit.model.name,
+                            fit.level.label,
+                            speed,
+                            styleText.ifEmpty { null }
+                        ).joinToString(" — ")
                         Text(
-                            "${fit.model.name} — ${fit.level.label}$speed",
+                            line,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )

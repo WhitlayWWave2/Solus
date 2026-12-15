@@ -28,6 +28,7 @@ enum class UseCase(val label: String) {
     Chat("Chat"),
     Code("Code"),
     Vision("Vision"),
+    Multimodal("Multimodal"),
     Voice("Voice")
 }
 
@@ -45,5 +46,6 @@ data class ModelFit(
     val tokensPerSec: Double?,
     val speedMeasured: Boolean,
     val score: Double,
-    val reasons: List<String>
+    val reasons: List<String>,
+    val styles: Set<ModelStyle> = emptySet()
 )

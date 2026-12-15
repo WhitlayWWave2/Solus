@@ -142,4 +142,33 @@ class ModelFitScorerTest {
         )
         assertEquals("coder", ranked.first().model.id)
     }
+
+    @Test
+    fun preferredStyleRanksFirst() {
+        val plain = model(id = "plain", name = "Llama Chat")
+        val abliterated = model(id = "ab", name = "Llama-3.2-3B-abliterated")
+        val ranked = ModelFitScorer.rank(
+            models = listOf(plain, abliterated),
+            useCase = UseCase.Chat,
+            device = device(8.0),
+            estimate = { _, _ -> 1.0 },
+            preferredStyle = ModelStyle.Abliterated
+        )
+        assertEquals("ab", ranked.first().model.id)
+        assertTrue(ranked.first().styles.contains(ModelStyle.Abliterated))
+    }
+
+    @Test
+    fun styleFilterKeepsOnlyMatching() {
+        val chat = model(id = "chat", name = "Qwen Chat")
+        val coder = model(id = "coder", name = "Qwen2.5-Coder-1.5B")
+        val ranked = ModelFitScorer.rank(
+            models = listOf(chat, coder),
+            useCase = UseCase.Chat,
+            device = device(8.0),
+            estimate = { _, _ -> 1.0 },
+            styleFilter = setOf(ModelStyle.Coder)
+        )
+        assertEquals(listOf("coder"), ranked.map { it.model.id })
+    }
 }
