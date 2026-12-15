@@ -109,7 +109,11 @@ object ModelSecurityScanner {
             findings.any { it.severity == Severity.Review } -> Verdict.Review
             else -> Verdict.Safe
         }
-        return SecurityReport(verdict = verdict, findings = findings.toList())
+        return SecurityReport(
+            verdict = verdict,
+            findings = findings.toList(),
+            chatTemplate = input.gguf?.chatTemplate,
+        )
     }
 
     private fun ggufFindings(facts: GgufHeaderFacts, findings: MutableList<Finding>) {

@@ -663,7 +663,7 @@ fun ModelManagerScreen(
         isSearchExpanded = false
     }
 
-    SecurityGateHost(hazeState = hazeState, huggingFaceToken = huggingFaceToken) {
+    SecurityGateHost(hazeState = hazeState, huggingFaceToken = huggingFaceToken, models = mainViewModel.availableModels) {
     CompositionLocalProvider(LocalModelRenameController provides renameController) {
         val securityGate = LocalSecurityGate.current
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

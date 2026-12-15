@@ -14,6 +14,7 @@ data class Finding(
 data class SecurityReport(
     val verdict: Verdict,
     val findings: List<Finding>,
+    val chatTemplate: String? = null,
 )
 
 data class GgufHeaderFacts(
