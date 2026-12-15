@@ -70,7 +70,8 @@ object GgufHeaderProbe {
             magicOk = true
 
             version = readU32()
-            if (version !in 1L..3L) violate("unsupported GGUF version $version")
+            // v1 used 32-bit counts and is not loadable by current llama.cpp; treat as unsupported.
+            if (version !in 2L..3L) violate("unsupported GGUF version $version")
 
             tensorCount = readU64()
             if (tensorCount < 0 || tensorCount > MAX_TENSOR_COUNT) {

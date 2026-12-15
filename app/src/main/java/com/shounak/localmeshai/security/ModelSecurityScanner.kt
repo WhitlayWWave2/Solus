@@ -127,7 +127,7 @@ object ModelSecurityScanner {
             violation != null -> findings += boundsFinding(violation)
             facts.truncated -> findings += boundsFinding("file ends before the header is complete")
             else -> {
-                if (facts.version !in 1L..3L) {
+                if (facts.version !in 2L..3L) {
                     findings += boundsFinding("unsupported GGUF version ${facts.version}")
                 }
                 if (facts.tensorCount < 0 || facts.tensorCount > GgufHeaderProbe.MAX_TENSOR_COUNT) {
@@ -195,6 +195,8 @@ object ModelSecurityScanner {
         path.contains("../") ||
             path.contains("..\\") ||
             path == ".." ||
+            path.endsWith("/..") ||
+            path.endsWith("\\..") ||
             path.startsWith("/") ||
             path.startsWith("\\") ||
             DRIVE_LETTER.containsMatchIn(path)
