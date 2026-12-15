@@ -142,7 +142,8 @@ object ModelFitScorer {
         val task = model.bundle?.capabilities?.task ?: model.downloadSpec?.capabilities?.task
         return when (useCase) {
             UseCase.Chat, UseCase.Code -> when (task) {
-                null -> !model.supportsVision && !model.supportsAudio
+                // No task metadata: catalog chat models (including multimodal ones such as Gemma 4) still chat.
+                null -> true
                 ModelTask.Chat -> true
                 else -> false
             }
