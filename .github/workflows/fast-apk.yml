@@ -1,0 +1,97 @@
+# Fork-only fast build: debug APK + unit tests, with native (ccache) and Rust caches.
+# The full Android CI (lint, instrumentation, release, size gate) still runs on demand.
+name: Fast debug APK
+
+on:
+  push:
+    branches: ['feature/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Unit tests and debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.90.0'
+      # CMake (>= 3.17) reads these from the environment, so every NDK compile goes through ccache.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: 'true'
+      CCACHE_COMPRESS: 'true'
+      CCACHE_MAXSIZE: 3G
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Initialize nested ggml submodule for stable-diffusion.cpp
+        run: git -C app/src/main/cpp/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Provision pinned NDK, CMake, ccache and shader tooling
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft* /etc/apt/sources.list.d/packages_microsoft*
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build glslang-tools libvulkan-dev ccache
+          ANDROID_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "${ANDROID_ROOT}/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          export PATH="${ANDROID_ROOT}/cmdline-tools/latest/bin:${PATH}"
+          SDKMANAGER="${ANDROID_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(which sdkmanager 2>/dev/null || echo sdkmanager)"
+          fi
+          bash tools/install-android-sdk.sh "$SDKMANAGER" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Restore native compile cache (ccache)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
+
+      - name: Restore Rust build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            app/src/main/rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('app/src/main/rust/Cargo.lock', 'app/src/main/rust/**/*.rs') }}
+          restore-keys: rust-${{ runner.os }}-
+
+      - name: Install Rust Android target
+        run: rustup toolchain install 1.90.0 --profile minimal --target aarch64-linux-android
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Unit tests and debug APK
+        run: |
+          chmod +x gradlew
+          ccache --zero-stats
+          ./gradlew testDebugUnitTest assembleDebug
+          ccache --show-stats
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: solus-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
