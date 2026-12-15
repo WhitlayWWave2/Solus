@@ -47,7 +47,29 @@ Bounds from the spec table set `boundsViolation` (first violation text) and stop
 - Probe: magic "GGUX" → magicOk false. Truncated after tensorCount → truncated true. tensorCount 2,000,000 → boundsViolation not null. String length 20 MiB declared → boundsViolation not null, no OOM.
 - Scanner: each rule code from the spec table triggers on a minimal input; Review Focus 1–5; verdict is worst severity; template "Ignore all previous instructions" → TEMPLATE_INJECTION; template containing "https://x.io" → TEMPLATE_URL.
 
-### Task S2: Android glue and UI (after S1 review)
-Range read via the app's existing HTTP client in `utils/ModelDownloader.kt`/`HuggingFaceModelResolver.kt`
-(`Range: bytes=0-33554431`), map `RepoFile`→`ScanFile`, sheet before `MainViewModel.startDownload`,
-"Download anyway" on Block, post-download hash finding, optional explainer. Detailed steps written after S1 lands.
+### Task S2: Pre-download check wired into Model Manager
+**Scope decisions (reviewer, Opus):** v1 scans the files Solus will actually download (`downloadSpec.artifacts`,
+or `model.url` + `model.fileName` for direct models). Full repo listing (EXTRA_CODE_IN_REPO) needs the resolver's
+file list at add-time and is deferred. Post-download SHA-256 is already enforced by `ModelDownloader` via
+`expectedSha256`, so no new post-download step. The tiny-AI explainer is deferred to Task S3.
+Resumes (status Paused, or downloadedBytes > 0) skip the check.
+
+**Files:**
+- Create `app/src/main/java/com/shounak/localmeshai/security/ModelSecurityPrecheck.kt`
+- Create `app/src/main/java/com/shounak/localmeshai/ui/components/SecurityCheckDialog.kt`
+- Modify `app/src/main/java/com/shounak/localmeshai/ui/screens/ModelManagerScreen.kt` (call sites only)
+- Test `app/src/test/java/com/shounak/localmeshai/security/ModelSecurityPrecheckTest.kt`
+
+**Produces:**
+- `object ModelSecurityPrecheck { fun buildScanInput(model: ModelInfo, gguf: GgufHeaderFacts?): ScanInput; fun ggufHeaderUrl(model: ModelInfo): String?; suspend fun run(model: ModelInfo, huggingFaceToken: String?, client: OkHttpClient = OkHttpClient()): SecurityReport }`
+  - `buildScanInput`: repoFiles = artifacts mapped to `ScanFile(fileName, expectedSizeBytes, expectedSha256)`; selectedPaths = all those names. Direct model: one ScanFile(model.fileName).
+  - `ggufHeaderUrl`: URL of the first Main-role artifact whose fileName ends with `.gguf` (case-insensitive), else `model.url` if `model.fileName` ends with `.gguf`, else null.
+  - `run` on `Dispatchers.IO`: if header URL present, GET with `Range: bytes=0-33554431` (+ `Authorization: Bearer <token>` only when host ends with `huggingface.co` and token not blank), stream body into `GgufHeaderProbe.read`. HTTP 200 (server ignored Range) is fine: the probe stops at maxBytes; close the response afterwards. Any IOException / non-2xx → add `Finding("HEADER_UNCHECKED", Severity.Review, "Could not read the file header before download; Solus will still validate it when loading.")` to the scan result.
+- `class SecurityGate { fun request(model: ModelInfo, onApproved: () -> Unit) }` + `val LocalSecurityGate = staticCompositionLocalOf<SecurityGate?> { null }` in SecurityCheckDialog.kt; `@Composable fun SecurityGateHost(hazeState: HazeState, huggingFaceToken: String, content: @Composable () -> Unit)` provides the gate and renders the dialog.
+- Dialog (`GlassContentDialog`): title "Security check"; while running "Checking files before download…"; then verdict line — Safe: "No known risks found by these checks", Review: "Review before downloading", Block: "Blocked: this download looks unsafe"; findings listed as "• <message>" (+ " (<file>)" when present), Block first. Buttons: Safe/Review → confirm "Download"; Block → confirm "Download anyway" in `MaterialTheme.colorScheme.error`; dismiss "Cancel".
+
+**Steps:**
+- [ ] Tests: `buildScanInput` maps a 2-artifact spec (names, sizes, sha) and selects both; direct model maps url fileName; `ggufHeaderUrl` picks the first .GGUF Main artifact and returns null for a `.litertlm` model; a spec with a `../evil.gguf` artifact → `ModelSecurityScanner.scan(buildScanInput(...))` verdict Block.
+- [ ] Implement Precheck + Dialog/Gate.
+- [ ] Wrap ModelManagerScreen's content in `SecurityGateHost(hazeState, huggingFaceToken)` and replace each `mainViewModel.startDownload(model.id)` where a ModelInfo `model` is in scope with `LocalSecurityGate.current?.request(model) { mainViewModel.startDownload(model.id) } ?: mainViewModel.startDownload(model.id)` — EXCEPT when that branch is a resume/retry of a partial download (leave those direct).
+- [ ] CI: fast workflow green.
