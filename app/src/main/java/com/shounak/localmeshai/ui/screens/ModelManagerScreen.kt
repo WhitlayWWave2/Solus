@@ -16,6 +16,12 @@ import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import com.shounak.localmeshai.ui.components.GlassActionButton
 import com.shounak.localmeshai.ui.components.GlassContentDialog
+import com.shounak.localmeshai.ui.components.FitDetailsDialog
+import com.shounak.localmeshai.ui.components.ModelAdvisorCard
+import com.shounak.localmeshai.ui.components.assessModelFit
+import com.shounak.localmeshai.advisor.DeviceProfile
+import com.shounak.localmeshai.advisor.DeviceProfiler
+import com.shounak.localmeshai.advisor.FitLevel
 import com.shounak.localmeshai.ui.components.SlidingGlassTab
 import com.shounak.localmeshai.ui.components.SlidingGlassTabs
 import androidx.compose.animation.core.Spring
@@ -390,6 +396,10 @@ fun ModelManagerScreen(
     bottomContentInset: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val context = LocalContext.current
+    var advisorRefresh by remember { mutableIntStateOf(0) }
+    val device by produceState<DeviceProfile?>(null, advisorRefresh) {
+        value = DeviceProfiler.profile(context, forceProbe = advisorRefresh > 0)
+    }
     val modelUsedAt by com.shounak.localmeshai.utils.ModelUsageStore.get(context).usedAt.collectAsState()
     val selectedTextModel by mainViewModel.selectedTextModelPath.collectAsState()
     val selectedVisionModel by mainViewModel.selectedVisionModelPath.collectAsState()
@@ -685,6 +695,15 @@ fun ModelManagerScreen(
                         )
                     }
 
+                    item(key = "model_advisor") {
+                        ModelAdvisorCard(
+                            hazeState = hazeState,
+                            device = device,
+                            models = visibleAvailableModels,
+                            onRemeasure = { advisorRefresh++ }
+                        )
+                    }
+
         if (!isSearching && selectedCategoryFilter == ModelCategoryFilter.All) {
             item(key = "specialized_models_menu") {
                 com.shounak.localmeshai.ui.components.SpecializedModelsMenuCard(
@@ -694,6 +713,7 @@ fun ModelManagerScreen(
                         val isImageSelected = (imageModel.localPath != null || imageModel.isStorageImport) &&
                             selectedTextModel != null && (selectedTextModel == imageModel.localPath || selectedTextModel == imageModel.id)
                         ModelItem(
+                            device = device,
                             model = imageModel,
                             isSelected = isImageSelected,
                             isRemoving = mainViewModel.removingModelIds.contains(imageModel.id),
@@ -756,6 +776,7 @@ fun ModelManagerScreen(
                         ModelType.Vision -> selectedVisionModel != null && (selectedVisionModel == model.localPath || selectedVisionModel == model.id)
                     }
                     ModelItem(
+                        device = device,
                         model = model,
                         isSelected = isSelected,
                         modifier = Modifier.animateItem(
@@ -841,6 +862,7 @@ fun ModelManagerScreen(
                     selectedTextModel != null && (selectedTextModel == model.localPath || selectedTextModel == model.id)
                 }
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -900,6 +922,7 @@ fun ModelManagerScreen(
                 }
 
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -959,6 +982,7 @@ fun ModelManagerScreen(
                     selectedTextModel != null && (selectedTextModel == model.localPath || selectedTextModel == model.id)
 
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -1011,6 +1035,7 @@ fun ModelManagerScreen(
                     selectedTextModel != null && (selectedTextModel == model.localPath || selectedTextModel == model.id)
 
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -1059,6 +1084,7 @@ fun ModelManagerScreen(
                     selectedVisionModel != null && (selectedVisionModel == model.localPath || selectedVisionModel == model.id)
 
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -1109,6 +1135,7 @@ fun ModelManagerScreen(
                 }
 
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -1159,6 +1186,7 @@ fun ModelManagerScreen(
                     ModelType.Vision -> selectedVisionModel != null && (selectedVisionModel == model.localPath || selectedVisionModel == model.id)
                 }
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = isSelected,
                     modifier = Modifier.animateItem(
@@ -1208,6 +1236,7 @@ fun ModelManagerScreen(
                 contentType = { _, _ -> "model_card" }
             ) { _, model ->
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = false,
                     modifier = Modifier.animateItem(
@@ -1238,6 +1267,7 @@ fun ModelManagerScreen(
                 contentType = { _, _ -> "model_card" }
             ) { _, model ->
                 ModelItem(
+                    device = device,
                     model = model,
                     isSelected = false,
                     modifier = Modifier.animateItem(
@@ -2075,6 +2105,7 @@ fun ModelItem(
     onOpenSettings: (() -> Unit)? = null,
     onOpenSettingsWithTarget: ((String) -> Unit)? = null,
     enableDynamicThemes: Boolean = true,
+    device: DeviceProfile? = null,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
     isRemoving: Boolean = false,
@@ -2109,6 +2140,8 @@ fun ModelItem(
     val itemShape = MaterialTheme.shapes.large
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val fit = remember(device, model) { device?.let { assessModelFit(model, it) } }
+    var showFitDialog by remember { mutableStateOf(false) }
     var relinkError by remember { mutableStateOf<String?>(null) }
     val relinkLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -2434,7 +2467,25 @@ fun ModelItem(
                     label = if (isSelected) "Selected" else if (model.hasMissingFiles) "Missing files" else model.status.label,
                     accentColor = statusColor
                 )
-                if (model.isRecommended) {
+                if (fit != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showFitDialog = true }
+                    ) {
+                        GlassLabelChip(
+                            label = fit.level.label,
+                            accentColor = when (fit.level) {
+                                FitLevel.Ideal -> Color(0xFF4CAF50)
+                                FitLevel.Works -> MaterialTheme.colorScheme.primary
+                                FitLevel.Tight -> Color(0xFFFFB300)
+                                FitLevel.DoesNotFit -> MaterialTheme.colorScheme.error
+                                FitLevel.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+                if (model.isRecommended && (fit == null || fit.level !in setOf(FitLevel.DoesNotFit, FitLevel.Tight))) {
                     GlassLabelChip(
                         label = "⭐ Recommended",
                         accentColor = Color(0xFFFFB300)
@@ -2465,6 +2516,14 @@ fun ModelItem(
                         accentColor = MaterialTheme.colorScheme.primary
                     )
                 }
+            }
+
+            if (showFitDialog && fit != null) {
+                FitDetailsDialog(
+                    hazeState = hazeState,
+                    fit = fit,
+                    onDismiss = { showFitDialog = false }
+                )
             }
 
             Text(

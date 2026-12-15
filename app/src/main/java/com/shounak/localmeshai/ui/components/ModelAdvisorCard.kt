@@ -1,0 +1,183 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.shounak.localmeshai.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.shounak.localmeshai.advisor.DeviceProfile
+import com.shounak.localmeshai.advisor.FitLevel
+import com.shounak.localmeshai.advisor.ModelFit
+import com.shounak.localmeshai.advisor.ModelFitScorer
+import com.shounak.localmeshai.advisor.UseCase
+import com.shounak.localmeshai.models.ModelInfo
+import com.shounak.localmeshai.utils.GlassDispersionCard
+import com.shounak.localmeshai.utils.ModelMemoryAssessment
+import dev.chrisbanes.haze.HazeState
+import java.util.Locale
+
+/** Production RAM estimate for the advisor: the same math as Solus' load guard (advice only). */
+private val advisorEstimate: (ModelInfo, Int) -> Double? = { model, contextTokens ->
+    ModelMemoryAssessment.estimate(model, contextTokens)?.requiredGiB
+}
+
+/** Fit of one model on this device, using the production RAM estimate. */
+internal fun assessModelFit(model: ModelInfo, device: DeviceProfile): ModelFit =
+    ModelFitScorer.assess(model, device, advisorEstimate)
+
+@Composable
+internal fun ModelAdvisorCard(
+    hazeState: HazeState,
+    device: DeviceProfile?,
+    models: List<ModelInfo>,
+    onRemeasure: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var useCase by rememberSaveable { mutableStateOf(UseCase.Chat) }
+    val topPicks = remember(device, models, useCase) {
+        device?.let { profile ->
+            ModelFitScorer.rank(models, useCase, profile, advisorEstimate)
+                .filter { it.level != FitLevel.DoesNotFit && it.level != FitLevel.Unknown }
+                .take(3)
+        }.orEmpty()
+    }
+    val deviceLine = device?.let {
+        String.format(
+            Locale.US,
+            "%.1f GB RAM · %s · %d cores (%d big) · %.0f GB/s%s",
+            it.totalRamGiB,
+            it.socName,
+            it.cpuCores,
+            it.bigCores,
+            it.bandwidthGBs,
+            if (it.bandwidthMeasured) "" else " (est.)"
+        )
+    }
+
+    GlassDispersionCard(
+        hazeState = hazeState,
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 20.dp,
+        blurRadius = 26.dp,
+        tintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        borderAlpha = 0.40f,
+        contentPadding = PaddingValues(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "Model Advisor",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                deviceLine ?: "Measuring this phone…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                UseCase.entries.forEach { option ->
+                    FilterChip(
+                        selected = useCase == option,
+                        onClick = { useCase = option },
+                        label = { Text(option.label) }
+                    )
+                }
+            }
+            if (device != null) {
+                if (topPicks.isEmpty()) {
+                    Text(
+                        "No downloaded or catalog model fits this use case yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    topPicks.forEach { fit ->
+                        val speed = fit.tokensPerSec?.let { String.format(Locale.US, " — ≈%.0f tok/s", it) }.orEmpty()
+                        Text(
+                            "${fit.model.name} — ${fit.level.label}$speed",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onRemeasure, enabled = device != null) {
+                    Text("Re-measure")
+                }
+            }
+        }
+    }
+}
+
+/** Shows why a model got its fit level. Advice only: the load guard still applies. */
+@Composable
+internal fun FitDetailsDialog(
+    hazeState: HazeState,
+    fit: ModelFit,
+    onDismiss: () -> Unit
+) {
+    GlassContentDialog(
+        onDismissRequest = onDismiss,
+        hazeState = hazeState,
+        title = {
+            Text(
+                fit.model.name,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    fit.level.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                fit.reasons.forEach { reason ->
+                    Text(
+                        "• $reason",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    "Advice only — Solus still checks memory before loading.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            GlassActionButton(onClick = onDismiss, hazeState = hazeState) {
+                Text("Close")
+            }
+        }
+    )
+}
