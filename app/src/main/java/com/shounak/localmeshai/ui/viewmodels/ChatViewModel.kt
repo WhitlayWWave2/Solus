@@ -2970,7 +2970,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val memoryContext = (if (!_temporaryChat.value && _isPersistentMemoryActive.value) {
-                    withContext(Dispatchers.Default) { memoryManager.formatMemoryContext(query = effectivePromptText) }
+                    withContext(Dispatchers.Default) { memoryManager.formatMemoryContextSemantic(query = effectivePromptText) }
                 } else {
                     ""
                 }).let { memory ->
@@ -3189,7 +3189,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 if (!_temporaryChat.value && _isPersistentMemoryActive.value && appSettings.settings.value.autoExtractMemories) {
                                     val candidate = withContext(Dispatchers.Default) { memoryManager.extractMemoryCandidate(userText) }
                                     if (candidate != null) {
-                                        val added = withContext(Dispatchers.IO) { memoryManager.addMemory(candidate.first, candidate.second) }
+                                        val added = withContext(Dispatchers.IO) { memoryManager.addMemorySemantic(candidate.first, candidate.second) }
                                         if (added != null) {
                                             refreshMemories()
                                             _memoryFeedbackEvent.tryEmit("Remembered: ${candidate.first}")
