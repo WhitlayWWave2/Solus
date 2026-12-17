@@ -1,28 +1,38 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-
 package com.shounak.localmeshai.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shounak.localmeshai.advisor.DeviceProfile
 import com.shounak.localmeshai.advisor.FitLevel
+import com.shounak.localmeshai.advisor.HfModelRecommender
+import com.shounak.localmeshai.advisor.HfRecommendation
 import com.shounak.localmeshai.advisor.ModelFit
 import com.shounak.localmeshai.advisor.ModelFitScorer
 import com.shounak.localmeshai.advisor.ModelStyle
@@ -30,13 +40,22 @@ import com.shounak.localmeshai.advisor.UseCase
 import com.shounak.localmeshai.models.ModelInfo
 import com.shounak.localmeshai.models.ModelStatus
 import com.shounak.localmeshai.utils.GlassDispersionCard
+import com.shounak.localmeshai.utils.GlassDropdownMenu
+import com.shounak.localmeshai.utils.LiquidGlassButton
 import com.shounak.localmeshai.utils.ModelMemoryAssessment
 import dev.chrisbanes.haze.HazeState
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val UNAVAILABLE_STATUSES = setOf(ModelStatus.ComingSoon, ModelStatus.Blocked, ModelStatus.NeedsConversion)
+
+/** Dropdown value for "no style filter". Stored in rememberSaveable as a plain string. */
+private const val ANY_STYLE_NAME = ""
+
+/** Debounce for Hub queries when Category or Style changes. */
+private const val HUB_DEBOUNCE_MS = 400L
 
 /** Production RAM estimate for the advisor: the same math as Solus' load guard (advice only). */
 private val advisorEstimate: (ModelInfo, Int) -> Double? = { model, contextTokens ->
@@ -47,27 +66,38 @@ private val advisorEstimate: (ModelInfo, Int) -> Double? = { model, contextToken
 internal fun assessModelFit(model: ModelInfo, device: DeviceProfile): ModelFit =
     ModelFitScorer.assess(model, device, advisorEstimate)
 
+/** State of the "From Hugging Face" section. */
+private sealed interface HubPanelState {
+    data object Idle : HubPanelState
+    data object NoToken : HubPanelState
+    data object VoiceUnavailable : HubPanelState
+    data object Loading : HubPanelState
+    data object Empty : HubPanelState
+    data class Error(val reason: String) : HubPanelState
+    data class Ready(val picks: List<HfRecommendation>) : HubPanelState
+}
+
 @Composable
 internal fun ModelAdvisorCard(
     hazeState: HazeState,
     device: DeviceProfile?,
     models: List<ModelInfo>,
     onRemeasure: () -> Unit,
+    huggingFaceToken: String,
+    onOpenHfRepo: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var useCase by rememberSaveable { mutableStateOf(UseCase.Chat) }
-    // Selected style names (List<String> so it survives rememberSaveable); multi-select filter.
-    var styleFilterNames by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val styleFilter: Set<ModelStyle> = styleFilterNames
-        .mapNotNull { name -> ModelStyle.entries.firstOrNull { it.name == name } }
-        .toSet()
-    var preferredStyle by rememberSaveable { mutableStateOf<ModelStyle?>(null) }
+    // Stored as enum names so the selections survive rememberSaveable.
+    var useCaseName by rememberSaveable { mutableStateOf(UseCase.Chat.name) }
+    var styleName by rememberSaveable { mutableStateOf(ANY_STYLE_NAME) }
+    var hubRefresh by remember { mutableIntStateOf(0) }
+    val useCase: UseCase = UseCase.entries.firstOrNull { it.name == useCaseName } ?: UseCase.Chat
+    val selectedStyle: ModelStyle? = ModelStyle.entries.firstOrNull { it.name == styleName }
+
     // Only models the user can actually get; keyed on ids+status so recomposition doesn't re-rank.
     val candidates = models.filter { it.status !in UNAVAILABLE_STATUSES }
     val candidatesKey = candidates.map { it.id to it.status }
-    val topPicks = produceState(emptyList<ModelFit>(), device, candidatesKey, useCase, styleFilter, preferredStyle) {
-        val prefer = preferredStyle
-        val filter = styleFilter
+    val topPicks = produceState(emptyList<ModelFit>(), device, candidatesKey, useCase, selectedStyle) {
         value = device?.let { profile ->
             withContext(Dispatchers.IO) {
                 ModelFitScorer.rank(
@@ -75,14 +105,42 @@ internal fun ModelAdvisorCard(
                     useCase,
                     profile,
                     advisorEstimate,
-                    preferredStyle = prefer,
-                    styleFilter = filter
+                    preferredStyle = selectedStyle,
+                    styleFilter = selectedStyle?.let { setOf(it) } ?: emptySet()
                 )
                     .filter { it.level != FitLevel.DoesNotFit && it.level != FitLevel.Unknown }
                     .take(3)
             }
         }.orEmpty()
     }.value
+
+    // Hub search: runs only with a saved token, debounced, cancelled when any key changes.
+    val hubState = produceState<HubPanelState>(
+        HubPanelState.Idle,
+        huggingFaceToken,
+        useCase,
+        selectedStyle,
+        hubRefresh,
+        device
+    ) {
+        val profile = device
+        if (huggingFaceToken.isBlank()) {
+            value = HubPanelState.NoToken
+        } else if (useCase == UseCase.Voice) {
+            value = HubPanelState.VoiceUnavailable
+        } else if (profile == null) {
+            value = HubPanelState.Idle
+        } else {
+            value = HubPanelState.Loading
+            delay(HUB_DEBOUNCE_MS)
+            val result = HfModelRecommender.recommend(huggingFaceToken, useCase, selectedStyle, profile)
+            value = result.fold(
+                onSuccess = { picks -> if (picks.isEmpty()) HubPanelState.Empty else HubPanelState.Ready(picks) },
+                onFailure = { error -> HubPanelState.Error(error.message ?: "unknown error") }
+            )
+        }
+    }.value
+
     val deviceLine = device?.let {
         String.format(
             Locale.US,
@@ -93,6 +151,29 @@ internal fun ModelAdvisorCard(
             it.bigCores,
             it.bandwidthGBs,
             if (it.bandwidthMeasured) "" else " (est.)"
+        )
+    }
+
+    val categoryDropdown: @Composable (Modifier) -> Unit = { dropdownModifier ->
+        AdvisorDropdown(
+            label = "Category",
+            options = UseCase.entries,
+            selected = useCase,
+            optionLabel = { it.label },
+            onSelect = { useCaseName = it.name },
+            hazeState = hazeState,
+            modifier = dropdownModifier
+        )
+    }
+    val styleDropdown: @Composable (Modifier) -> Unit = { dropdownModifier ->
+        AdvisorDropdown(
+            label = "Style",
+            options = listOf<ModelStyle?>(null) + ModelStyle.entries,
+            selected = selectedStyle,
+            optionLabel = { it?.label ?: "Any" },
+            onSelect = { styleName = it?.name ?: ANY_STYLE_NAME },
+            hazeState = hazeState,
+            modifier = dropdownModifier
         )
     }
 
@@ -120,48 +201,25 @@ internal fun ModelAdvisorCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                UseCase.entries.forEach { option ->
-                    FilterChip(
-                        selected = useCase == option,
-                        onClick = { useCase = option },
-                        label = { Text(option.label) }
-                    )
-                }
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ModelStyle.entries.forEach { style ->
-                    val selected = style in styleFilter
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            styleFilterNames = if (selected) {
-                                styleFilterNames - style.name
-                            } else {
-                                styleFilterNames + style.name
-                            }
-                        },
-                        label = { Text(style.label) }
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start
-            ) {
-                TextButton(onClick = {
-                    val cycle: List<ModelStyle?> = listOf(null) + ModelStyle.entries
-                    preferredStyle = cycle[(cycle.indexOf(preferredStyle) + 1) % cycle.size]
-                }) {
-                    Text("Preferred style: ${preferredStyle?.label ?: "Any"}")
+            // Side by side when there is room, stacked on narrow screens.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth < 340.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        categoryDropdown(Modifier.fillMaxWidth())
+                        styleDropdown(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        categoryDropdown(Modifier.weight(1f))
+                        styleDropdown(Modifier.weight(1f))
+                    }
                 }
             }
             if (device != null) {
@@ -189,12 +247,169 @@ internal fun ModelAdvisorCard(
                     }
                 }
             }
+            HubSection(
+                panel = hubState,
+                hasToken = huggingFaceToken.isNotBlank(),
+                useCase = useCase,
+                onRefresh = { hubRefresh++ },
+                onOpenRepo = onOpenHfRepo
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
                 TextButton(onClick = onRemeasure, enabled = device != null) {
                     Text("Re-measure")
+                }
+            }
+        }
+    }
+}
+
+/** "From Hugging Face" block: token prompt, Voice notice, or the ranked Hub picks. */
+@Composable
+private fun HubSection(
+    panel: HubPanelState,
+    hasToken: Boolean,
+    useCase: UseCase,
+    onRefresh: () -> Unit,
+    onOpenRepo: (String) -> Unit
+) {
+    if (!hasToken) {
+        Text(
+            "Add a Hugging Face token in Settings to get recommendations from the Hub.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    if (useCase == UseCase.Voice) {
+        Text(
+            "Hub recommendations are not available for Voice yet.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "From Hugging Face",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        TextButton(onClick = onRefresh) {
+            Text("Refresh")
+        }
+    }
+    when (panel) {
+        HubPanelState.Idle -> Unit
+        HubPanelState.NoToken, HubPanelState.VoiceUnavailable -> Unit
+        HubPanelState.Loading -> Text(
+            "Searching the Hub…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        HubPanelState.Empty -> Text(
+            "No GGUF repos on the Hub matched that fit this phone.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        is HubPanelState.Error -> Text(
+            "Couldn't reach Hugging Face: ${panel.reason}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error
+        )
+        is HubPanelState.Ready -> panel.picks.forEach { pick ->
+            val candidate = pick.candidate
+            Text(
+                String.format(
+                    Locale.US,
+                    "%s — ~%.1fB params · ~%.1f GB Q4 — %s — %,d downloads",
+                    candidate.repoId,
+                    (candidate.parameters ?: 0L) / 1e9,
+                    pick.requiredGiB,
+                    pick.level.label,
+                    candidate.downloads
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenRepo(candidate.repoId) }
+                    .padding(vertical = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+/** Label plus a Liquid Glass trigger that opens a single-select [GlassDropdownMenu]. */
+@Composable
+private fun <T> AdvisorDropdown(
+    label: String,
+    options: List<T>,
+    selected: T,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    hazeState: HazeState,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            LiquidGlassButton(
+                onClick = { expanded = !expanded },
+                hazeState = hazeState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                tintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    optionLabel(selected),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Icon(
+                    imageVector = AppIcons.Dropdown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            GlassDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                hazeState = hazeState
+            ) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                optionLabel(option),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(option)
+                        }
+                    )
                 }
             }
         }

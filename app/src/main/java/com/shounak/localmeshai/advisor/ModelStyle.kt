@@ -19,14 +19,22 @@ enum class ModelStyle(val label: String, private val tokens: List<String>) {
 
     companion object {
         /**
+         * Styles whose tokens appear in [text] (case-insensitive substring match). Empty when none match.
+         * No task fallback here; [detect] adds that for models.
+         */
+        fun detectFromText(text: String): Set<ModelStyle> {
+            val haystack = text.lowercase()
+            return ModelStyle.entries
+                .filter { style -> style.tokens.any { haystack.contains(it) } }
+                .toSet()
+        }
+
+        /**
          * Substring match on lowercase `name + " " + fileName`. Description is deliberately ignored.
          * When nothing matches, chat or unknown-task models count as [Instruct]; other tasks get none.
          */
         fun detect(model: ModelInfo): Set<ModelStyle> {
-            val haystack = (model.name + " " + model.fileName).lowercase()
-            val matched = ModelStyle.entries
-                .filter { style -> style.tokens.any { haystack.contains(it) } }
-                .toSet()
+            val matched = detectFromText(model.name + " " + model.fileName)
             if (matched.isNotEmpty()) return matched
 
             val task = model.bundle?.capabilities?.task ?: model.downloadSpec?.capabilities?.task

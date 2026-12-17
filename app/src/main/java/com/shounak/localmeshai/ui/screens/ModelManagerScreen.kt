@@ -576,6 +576,7 @@ fun ModelManagerScreen(
     val listState = rememberLazyListState()
     val isKeyboardOpen = WindowInsets.isImeVisible
     var showAddModelSheet by rememberSaveable { mutableStateOf(false) }
+    var addModelSheetInitialTab by rememberSaveable { mutableStateOf(0) }
     var addModelSheetSessionId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val density = LocalDensity.current
@@ -705,7 +706,19 @@ fun ModelManagerScreen(
                             hazeState = hazeState,
                             device = device,
                             models = visibleAvailableModels,
-                            onRemeasure = { advisorRefresh++ }
+                            onRemeasure = { advisorRefresh++ },
+                            huggingFaceToken = huggingFaceToken,
+                            onOpenHfRepo = { repoId ->
+                                // Same path as typing the repo into Add model: prefill the Hugging Face
+                                // input, resolve it, and open the sheet on that result.
+                                mainViewModel.updateHfInputUrl(repoId)
+                                val sessionId = java.util.UUID.randomUUID().toString()
+                                addModelSheetSessionId = sessionId
+                                mainViewModel.openImportSheet(sessionId)
+                                addModelSheetInitialTab = 1
+                                showAddModelSheet = true
+                                mainViewModel.resolveHuggingFace(repoId)
+                            }
                         )
                     }
 
@@ -1380,6 +1393,7 @@ fun ModelManagerScreen(
                 val sessionId = java.util.UUID.randomUUID().toString()
                 addModelSheetSessionId = sessionId
                 mainViewModel.openImportSheet(sessionId)
+                addModelSheetInitialTab = 0
                 showAddModelSheet = true
             }
             .semantics {
@@ -1445,7 +1459,8 @@ fun ModelManagerScreen(
             },
             mainViewModel = mainViewModel,
             sheetSessionId = currentSessionId,
-            hazeState = hazeState
+            hazeState = hazeState,
+            initialTabIndex = addModelSheetInitialTab
         )
     }
     }

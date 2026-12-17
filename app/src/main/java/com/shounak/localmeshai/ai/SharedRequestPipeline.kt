@@ -339,14 +339,16 @@ object SharedRequestCoordinator : LocalApiInferenceDelegate {
             )
         }.toMutableList()
 
-        if (ctx != null && EmbeddingModels.isInstalled(ctx, EmbeddingModels.POTION_BASE_2M)) {
-            descriptors.add(
-                LocalModelDescriptor(
-                    id = EmbeddingModels.POTION_BASE_2M.id,
-                    name = EmbeddingModels.POTION_BASE_2M.displayName,
-                    ownedBy = "solus-embeddings"
+        if (ctx != null) {
+            EmbeddingModels.installed(ctx).forEach { spec ->
+                descriptors.add(
+                    LocalModelDescriptor(
+                        id = spec.id,
+                        name = spec.displayName,
+                        ownedBy = "solus-embeddings"
+                    )
                 )
-            )
+            }
         }
         return descriptors
     }
@@ -527,7 +529,9 @@ object SharedRequestCoordinator : LocalApiInferenceDelegate {
             val engine: SemanticEmbeddingEngine = if (useLexical) {
                 UniversalSemanticEmbeddingEngine()
             } else {
-                val spec = EmbeddingModels.POTION_BASE_2M
+                // Requested model if it names an installed-or-known spec, otherwise the one selected in settings.
+                val spec = requestedModel?.takeIf { it.isNotBlank() }?.let { EmbeddingModels.find(ctx, it) }
+                    ?: EmbeddingModels.selectedOrDefault(ctx)
                 if (!EmbeddingModels.isInstalled(ctx, spec)) {
                     return@withLock ApiEmbeddingResult(
                         modelId = spec.id,

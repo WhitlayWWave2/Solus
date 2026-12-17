@@ -18,7 +18,8 @@ object ModelFitScorer {
     private const val MAX_CONTEXT = 1_048_576
     private val CONTEXT_STEPS = listOf(8192, 4096, 2048, 1024)
 
-    private const val FIXED_OVERHEAD_GIB = 0.6
+    /** Runtime and context overhead added on top of weights. Shared with the Hub recommender's estimate. */
+    internal const val FIXED_OVERHEAD_GIB = 0.6
     private const val MIN_WEIGHTS_GIB = 0.1
     private const val DEFAULT_BANDWIDTH_GBS = 8.0
     private const val DECODE_BANDWIDTH_FACTOR = 0.45
@@ -96,17 +97,11 @@ object ModelFitScorer {
 
         val (contextTokens, required) = chosen
         // budget > 0 here, because a zero budget never reaches this branch.
-        val ratio = required / budget
         val weightsGiB = max(required - FIXED_OVERHEAD_GIB, MIN_WEIGHTS_GIB)
         val measured = measuredTps(model)?.takeIf { it.isFinite() && it > 0.0 }
-        val bandwidth = device.bandwidthGBs.takeIf { it.isFinite() && it > 0.0 } ?: DEFAULT_BANDWIDTH_GBS
-        val tps = measured ?: (bandwidth * DECODE_BANDWIDTH_FACTOR / weightsGiB)
+        val tps = measured ?: estimatedTokensPerSec(required, device)
 
-        val level = when {
-            ratio <= IDEAL_RATIO && tps >= IDEAL_MIN_TPS && contextTokens >= IDEAL_MIN_CONTEXT -> FitLevel.Ideal
-            ratio <= WORKS_RATIO -> FitLevel.Works
-            else -> FitLevel.Tight // ratio <= 1.0 by construction
-        }
+        val level = levelFor(required, budget, contextTokens, tps)
 
         val fitScore = when (level) {
             FitLevel.Ideal -> 1.0
@@ -140,6 +135,43 @@ object ModelFitScorer {
             ),
             styles = styles
         )
+    }
+
+    /**
+     * Fit level for a model that needs [requiredGiB] at [contextTokens] on [device], using the same
+     * thresholds as [assess]. [measuredTps] overrides the bandwidth estimate when present.
+     * Returns [FitLevel.DoesNotFit] when the requirement exceeds the budget (or the budget is zero).
+     */
+    internal fun fitLevelFor(
+        requiredGiB: Double,
+        device: DeviceProfile,
+        contextTokens: Int = FALLBACK_CONTEXT,
+        measuredTps: Double? = null
+    ): FitLevel {
+        val budget = budgetGiB(device.totalRamGiB)
+        if (budget <= 0.0 || !requiredGiB.isFinite() || requiredGiB < 0.0 || requiredGiB > budget) {
+            return FitLevel.DoesNotFit
+        }
+        val tps = measuredTps?.takeIf { it.isFinite() && it > 0.0 }
+            ?: estimatedTokensPerSec(requiredGiB, device)
+        return levelFor(requiredGiB, budget, contextTokens, tps)
+    }
+
+    /** Ideal / Works / Tight for a runnable model. Callers guarantee `requiredGiB <= budgetGiB` and `budgetGiB > 0`. */
+    private fun levelFor(requiredGiB: Double, budgetGiB: Double, contextTokens: Int, tps: Double): FitLevel {
+        val ratio = requiredGiB / budgetGiB
+        return when {
+            ratio <= IDEAL_RATIO && tps >= IDEAL_MIN_TPS && contextTokens >= IDEAL_MIN_CONTEXT -> FitLevel.Ideal
+            ratio <= WORKS_RATIO -> FitLevel.Works
+            else -> FitLevel.Tight // ratio <= 1.0 by construction
+        }
+    }
+
+    /** Decode speed estimate from memory bandwidth and the weight share of [requiredGiB]. */
+    internal fun estimatedTokensPerSec(requiredGiB: Double, device: DeviceProfile): Double {
+        val weightsGiB = max(requiredGiB - FIXED_OVERHEAD_GIB, MIN_WEIGHTS_GIB)
+        val bandwidth = device.bandwidthGBs.takeIf { it.isFinite() && it > 0.0 } ?: DEFAULT_BANDWIDTH_GBS
+        return bandwidth * DECODE_BANDWIDTH_FACTOR / weightsGiB
     }
 
     fun matches(model: ModelInfo, useCase: UseCase): Boolean {
