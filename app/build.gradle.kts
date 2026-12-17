@@ -146,6 +146,9 @@ android {
 
     buildTypes {
         debug {
+            // Fork-only test build: installs beside the official Solus so existing data is untouched.
+            applicationIdSuffix = ".advisor"
+            versionNameSuffix = "-advisor"
             if (debugKeystoreFile.isFile) {
                 signingConfig = signingConfigs.findByName("debugConfig")
             }
