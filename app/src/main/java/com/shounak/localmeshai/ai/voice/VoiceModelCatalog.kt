@@ -397,8 +397,8 @@ object VoiceModelCatalog {
         for (artifact in spec.artifacts) {
             currentCoroutineContext().ensureActive()
             val target = File(dir, artifact.localFileName)
-            val targetVerified = artifact.expectedSha256.isEmpty() || sha256(target) == artifact.expectedSha256
-            if (target.isFile && target.length() == artifact.expectedSizeBytes && targetVerified) {
+            val targetComplete = target.isFile && target.length() == artifact.expectedSizeBytes
+            if (targetComplete && (artifact.expectedSha256.isEmpty() || sha256(target) == artifact.expectedSha256)) {
                 done += artifact.expectedSizeBytes
                 onProgress(done, total)
                 continue
