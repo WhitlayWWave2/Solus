@@ -298,6 +298,10 @@ object SharedRequestCoordinator : LocalApiInferenceDelegate {
         availableModelsRef.set(models.toList())
     }
 
+    /** Installed models that the image engines can run; the chat image tool resolves its model from these. */
+    fun imageModelCandidates(): List<ModelInfo> =
+        availableModelsRef.get().filter { it.status == ModelStatus.Available && isImageGenerationModel(it) }
+
     fun initApplicationContext(context: Context) {
         appContext = context.applicationContext
     }

@@ -1884,6 +1884,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         saveCurrentSession()
                     }
                     _activeBackend.value = "LiteRT CPU"
+                    com.shounak.localmeshai.ai.image.ImageModelSelection.rememberLastUsed(app, bonsaiModel.id)
                     _imageGenerationState.value = com.shounak.localmeshai.models.state.ImageGenerationState.Completed(
                         imagePath = savedPath,
                         seed = genResult.seed,
@@ -1923,6 +1924,51 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+
+    /**
+     * Shows an image produced by the chat `generate_image` tool inside the assistant message it belongs to. The PNG is
+     * copied into the chat's attachment store, because the app cache is cleared on model switches.
+     */
+    private fun attachToolGeneratedImage(
+        assistantMessageId: String,
+        toolUses: List<com.shounak.localmeshai.ai.tools.ToolUse>,
+        sessionId: String?
+    ) {
+        val use = toolUses.lastOrNull { it.name == com.shounak.localmeshai.ai.tools.ImageGenerationTool.NAME } ?: return
+        val data = runCatching { org.json.JSONObject(use.result) }.getOrNull() ?: return
+        if (data.optString("solus_skill_media") != com.shounak.localmeshai.ai.tools.ImageGenerationTool.MEDIA_KIND) return
+        val source = data.optString("image_path").takeIf { it.isNotBlank() } ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = runCatching {
+                if (!_temporaryChat.value && !sessionId.isNullOrBlank()) {
+                    File(source).inputStream().use { stream ->
+                        attachmentStoreForChat.storeAttachmentFromStream(
+                            context = app,
+                            chatKind = com.shounak.localmeshai.data.ChatKind.Text,
+                            sessionId = sessionId,
+                            attachmentId = UUID.randomUUID().toString(),
+                            sourceUri = null,
+                            fallbackStream = stream,
+                            targetFileName = File(source).name
+                        ).absolutePath
+                    }
+                } else source
+            }.getOrDefault(source)
+            withContext(Dispatchers.Main.immediate) {
+                val index = messages.indexOfFirst { it.id == assistantMessageId }
+                if (index >= 0 && _currentSessionId.value == sessionId) {
+                    messages[index] = messages[index].copy(
+                        imagePath = savedPath,
+                        imageSeed = data.optLong("seed"),
+                        imageGenerationTimeMs = data.optLong("generation_ms"),
+                        imageModelName = data.optString("model").takeIf { it.isNotBlank() }
+                    )
+                    saveCurrentSession()
+                }
+            }
+        }
+    }
 
     private suspend fun markImageTurnStopped(targetSessionId: String?, assistantIndex: Int) {
         withContext(Dispatchers.Main.immediate) {
@@ -2171,6 +2217,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         saveCurrentSession()
                     }
                     _activeBackend.value = result.executionProvider
+                    com.shounak.localmeshai.ai.image.ImageModelSelection.rememberLastUsed(app, t2iModel.id)
                     _isModelReady.value = currentModelPath == t2iModel.onnxFile.absolutePath || currentModelId == t2iModel.id
                     _imageGenerationState.value = com.shounak.localmeshai.models.state.ImageGenerationState.Completed(
                         imagePath = result.imagePath,
@@ -2609,6 +2656,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         saveCurrentSession()
                     }
                     _activeBackend.value = result.backend
+                    com.shounak.localmeshai.ai.image.ImageModelSelection.rememberLastUsed(app, sdModel.id)
                     _isModelReady.value = currentModelId == sdModel.id || currentModelPath == sdModel.modelFile.absolutePath
                     _imageGenerationState.value = com.shounak.localmeshai.models.state.ImageGenerationState.Completed(
                         imagePath = result.imagePath,
@@ -3178,6 +3226,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 modelName = currentMessage.modelName ?: currentModelName.takeIf { it.isNotBlank() }
                             )
                             saveCurrentSession()
+                            attachToolGeneratedImage(messages[assistantIndex].id, inferenceManager.toolsUsedForRequest(requestId), targetSessionId)
                             voiceStreamingObserver?.onLlmTurnFinished(
                                 requestId = requestId,
                                 status = execResult.status,
