@@ -94,12 +94,65 @@ class ImageGenerationToolTest {
         assertEquals("No image model is installed. Install one from Model Manager → Image.", ImageGenerationTool.NO_MODEL_MESSAGE)
     }
 
-    @Test fun memoryPolicyRefusesLowRamAndChatBusyDevices() {
-        assertEquals(ImageMemoryPolicy.LOW_RAM_MESSAGE, ImageMemoryPolicy.refusal(6.0, chatLoaded = false, enforceRamFloor = true))
-        assertNull(ImageMemoryPolicy.refusal(6.0, chatLoaded = false, enforceRamFloor = false))
-        assertEquals(ImageMemoryPolicy.CHAT_BUSY_MESSAGE, ImageMemoryPolicy.refusal(8.0, chatLoaded = true, enforceRamFloor = true))
-        assertNull(ImageMemoryPolicy.refusal(8.0, chatLoaded = false, enforceRamFloor = true))
-        assertNull(ImageMemoryPolicy.refusal(12.0, chatLoaded = true, enforceRamFloor = true))
+    @Test fun memoryPolicyOnlyEnforcesTheAbsoluteRamFloor() {
+        assertEquals(ImageMemoryPolicy.LOW_RAM_MESSAGE, ImageMemoryPolicy.refusal(6.0, enforceRamFloor = true))
+        assertNull(ImageMemoryPolicy.refusal(6.0, enforceRamFloor = false))
+        assertNull(ImageMemoryPolicy.refusal(8.0, enforceRamFloor = true))
+        assertNull(ImageMemoryPolicy.refusal(12.0, enforceRamFloor = true))
+    }
+
+    private fun request(prompt: String, modelId: String = "m") = PendingImageRequest(
+        prompt = prompt, negativePrompt = "", width = 512, height = 512, steps = 4, modelId = modelId
+    )
+
+    @Test fun queueRefusesRequestsOutsideAnOpenReply() {
+        PendingImageQueue.close("s1")
+        assertFalse(PendingImageQueue.enqueue(request("fox")))
+    }
+
+    @Test fun queueReturnsTheRepliesRequestsInOrderOnClose() {
+        PendingImageQueue.open("s1")
+        assertTrue(PendingImageQueue.enqueue(request("fox")))
+        assertTrue(PendingImageQueue.enqueue(request("owl", modelId = "other")))
+        val drained = PendingImageQueue.close("s1")
+        assertEquals(listOf("fox", "owl"), drained.map { it.prompt })
+        assertEquals("other", drained[1].modelId)
+        assertFalse(PendingImageQueue.enqueue(request("late")))
+    }
+
+    @Test fun queueIgnoresCloseForAnotherSession() {
+        PendingImageQueue.open("s1")
+        PendingImageQueue.enqueue(request("fox"))
+        assertTrue(PendingImageQueue.close("s2").isEmpty())
+        PendingImageQueue.open("s3")
+        assertTrue(PendingImageQueue.close("s3").isEmpty())
+    }
+
+    @Test fun userStopDropsQueuedRequestsAndRefusesMore() {
+        PendingImageQueue.open("s1")
+        PendingImageQueue.enqueue(request("fox"))
+        PendingImageQueue.cancelAll()
+        assertFalse(PendingImageQueue.enqueue(request("owl")))
+        assertTrue(PendingImageQueue.close("s1").isEmpty())
+        PendingImageQueue.open("s1")
+        assertTrue(PendingImageQueue.enqueue(request("again")))
+        PendingImageQueue.close("s1")
+    }
+
+    @Test fun queueCapsRequestsPerReply() {
+        PendingImageQueue.open("s1")
+        repeat(PendingImageQueue.MAX_PER_REPLY) { assertTrue(PendingImageQueue.enqueue(request("p$it"))) }
+        assertFalse(PendingImageQueue.enqueue(request("extra")))
+        assertEquals(PendingImageQueue.MAX_PER_REPLY, PendingImageQueue.close("s1").size)
+    }
+
+    @Test fun pendingResultTellsTheModelTheImageIsNotYetVisible() {
+        val json = JSONObject(ImageGenerationTool.pendingResultJson("Tiny", 512, 512, 4))
+        assertEquals("generated_image_pending", json.getString("solus_skill_media"))
+        assertEquals(ImageGenerationTool.PENDING_MESSAGE, json.getString("message"))
+        assertEquals("The image will be generated right after this reply and shown below it. Do not describe it as already visible.", json.getString("message"))
+        assertEquals(4, json.getInt("steps"))
+        assertFalse(JSONObject(ImageGenerationTool.pendingResultJson("Tiny", 256, 256, null)).has("steps"))
     }
 
     @Test fun schemaDeclaresPromptAsTheOnlyRequiredArgument() {

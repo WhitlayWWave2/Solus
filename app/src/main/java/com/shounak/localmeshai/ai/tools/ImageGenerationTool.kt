@@ -8,13 +8,11 @@ import com.shounak.localmeshai.ai.image.OnnxImageGenerator
 import com.shounak.localmeshai.ai.image.SelectedImageModel
 import com.shounak.localmeshai.ai.image.StableDiffusionEngine
 import com.shounak.localmeshai.ai.image.bonsai.BonsaiImageGenerator
+import com.shounak.localmeshai.ai.image.bonsai.BonsaiPipeline
 import com.shounak.localmeshai.models.state.T2iRamGate
 import com.shounak.localmeshai.utils.DeviceUtils
-import com.shounak.localmeshai.utils.ModelRuntimeCoordinator
-import com.shounak.localmeshai.utils.ModelRuntimeOwner
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -23,10 +21,9 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * Lets any chat model ask for an image. The image is produced by the image model the user last used (or the first
- * installed one) and returned as a media result, which ChatViewModel attaches to the assistant message.
- *
- * Wrapped in [BoundedSkillTool] with [TIMEOUT_MILLIS]; cancellation reaches the active engine through [SkillCancellation].
+ * Lets any chat model ask for an image. The tool only validates the request and queues it on [PendingImageQueue];
+ * ChatViewModel generates it after the reply has finished, when the chat model can be released from memory.
+ * Running an image engine inside the tool call would need the chat model resident, which 8 GB devices cannot afford.
  */
 class ImageGenerationTool(context: Context) : ChatTool {
     private val appContext = context.applicationContext
@@ -41,115 +38,37 @@ class ImageGenerationTool(context: Context) : ChatTool {
             is ImageRequestParser.Result.Invalid -> return "Error: ${parsed.message}"
             is ImageRequestParser.Result.Ok -> parsed.request
         }
-        ImageMemoryPolicy.refusal(
-            totalRamGiB = DeviceUtils.getTotalRamGB(appContext),
-            chatLoaded = ModelRuntimeCoordinator.isActive(ModelRuntimeOwner.Chat),
-            enforceRamFloor = model.engine != ImageEngineKind.StableDiffusion
-        )?.let { return "Error: $it" }
-        // Registered on the skill thread (before runBlocking), where SkillCancellation is bound.
-        SkillCancellation.register { cancelEngine(model) }
-        return try {
-            runBlocking(Dispatchers.IO) { generate(model, request) }
-        } catch (_: CancellationException) {
-            "Error: cancelled"
-        } catch (failure: Exception) {
-            "Error: Image generation failed: ${failure.message?.take(180) ?: "unknown error"}"
-        }
-    }
-
-    private fun cancelEngine(model: SelectedImageModel) {
-        when (model.engine) {
-            ImageEngineKind.StableDiffusion -> StableDiffusionEngine.getInstance(appContext).cancelGeneration()
-            ImageEngineKind.OnnxT2i -> OnnxImageGenerator.getInstance(appContext).cancelActive()
-            ImageEngineKind.Bonsai -> BonsaiImageGenerator.getInstance(appContext).cancelActive()
-        }
-    }
-
-    private suspend fun generate(model: SelectedImageModel, request: ImageRequest): String {
-        val outputDir = File(appContext.cacheDir, "generated_images").apply { mkdirs() }
-        fun savePng(bytes: ByteArray): String = File(outputDir, "generated_${UUID.randomUUID()}.png")
-            .also { it.writeBytes(bytes) }.absolutePath
-        return when (model.engine) {
-            ImageEngineKind.StableDiffusion -> {
-                val sd = requireNotNull(model.sd)
-                val engine = StableDiffusionEngine.getInstance(appContext)
-                try {
-                    val result = engine.generate(
-                        modelId = sd.id,
-                        modelName = sd.name,
-                        modelPath = sd.modelFile.absolutePath,
-                        prompt = request.prompt,
-                        negativePrompt = request.negativePrompt,
-                        width = request.width,
-                        height = request.height,
-                        steps = request.steps ?: sd.defaults.steps,
-                        cfgScale = sd.defaults.cfgScale,
-                        sampleMethod = sd.defaults.sampler,
-                        seed = -1L,
-                        vaeTiling = true,
-                        savePng = { bytes, _ -> savePng(bytes) }
-                    )
-                    resultJson(result.imagePath, model.name, result.width, result.height, result.steps, result.seed, result.elapsedMs)
-                } finally {
-                    // The chat model reloads lazily on its next turn; do not keep diffusion weights resident meanwhile.
-                    engine.unload()
-                }
-            }
-            ImageEngineKind.OnnxT2i -> {
-                val onnx = requireNotNull(model.onnx)
-                val result = OnnxImageGenerator.getInstance(appContext).generate(
-                    model = onnx,
-                    prompt = request.prompt,
-                    seed = OnnxImageGenerator.nextRandomSeed(),
-                    releaseAfterGeneration = true,
-                    savePng = { bytes, _ -> savePng(bytes) }
-                )
-                resultJson(result.imagePath, model.name, result.width, result.height, null, result.seed, result.elapsedMs)
-            }
-            ImageEngineKind.Bonsai -> {
-                val bonsai = requireNotNull(model.bonsai)
-                val (ramOk, ramMessage) = DeviceUtils.checkBonsaiAvailableRam(appContext, request.width)
-                if (!ramOk) return "Error: $ramMessage"
-                val result = BonsaiImageGenerator.getInstance(appContext).generate(
-                    model = bonsai,
-                    prompt = request.prompt,
-                    seed = OnnxImageGenerator.nextRandomSeed(),
-                    size = request.width,
-                    steps = request.steps ?: ImageEngineLimits.BONSAI_DEFAULT_STEPS,
-                    outputDir = File(appContext.cacheDir, "bonsai_out").apply { mkdirs() }
-                )
-                resultJson(result.imageFile.absolutePath, model.name, result.width, result.height, request.steps
-                    ?: ImageEngineLimits.BONSAI_DEFAULT_STEPS, result.seed, result.elapsedMs)
-            }
-        }
-    }
-
-    private fun resultJson(path: String, modelName: String, width: Int, height: Int, steps: Int?, seed: Long, elapsedMs: Long): String {
-        val label = if (steps != null) "${width}x${height}, $steps steps" else "${width}x${height}"
-        return JSONObject()
-            .put("solus_skill_media", MEDIA_KIND)
-            .put("message", "Image generated ($label) and shown to the user.")
-            .put("image_path", path)
-            .put("model", modelName)
-            .put("width", width)
-            .put("height", height)
-            .put("seed", seed)
-            .put("generation_ms", elapsedMs)
-            .apply { steps?.let { put("steps", it) } }
-            .toString()
+        val queued = PendingImageQueue.enqueue(PendingImageRequest(
+            prompt = request.prompt,
+            negativePrompt = request.negativePrompt,
+            width = request.width,
+            height = request.height,
+            steps = request.steps,
+            modelId = model.id
+        ))
+        if (!queued) return "Error: Images can only be queued during a chat reply in the app."
+        return pendingResultJson(model.name, request.width, request.height, request.steps)
     }
 
     companion object {
         const val NAME = "generate_image"
-        const val MEDIA_KIND = "generated_image"
-        /** Image generation can take minutes on a phone; the outer deadline is generous on purpose. */
-        const val TIMEOUT_MILLIS = 10 * 60 * 1000L
+        const val PENDING_MEDIA_KIND = "generated_image_pending"
+        const val PENDING_MESSAGE = "The image will be generated right after this reply and shown below it. Do not describe it as already visible."
         const val MAX_PROMPT_CHARS = 1000
         const val NO_MODEL_MESSAGE = "No image model is installed. Install one from Model Manager → Image."
         const val DESCRIPTION = "Generate an image with the image model installed on this device and show it to the user in the chat. " +
             "Use it only when the user asks for a picture, illustration or image. " +
             "Write the prompt as a concise English visual description (subject, style, lighting, composition) even when the conversation is in another language, because image models understand English best. " +
-            "Generation runs on-device and can take a minute or more."
+            "The image is generated after your reply, so do not describe it as already visible."
+
+        fun pendingResultJson(modelName: String, width: Int, height: Int, steps: Int?): String = JSONObject()
+            .put("solus_skill_media", PENDING_MEDIA_KIND)
+            .put("message", PENDING_MESSAGE)
+            .put("model", modelName)
+            .put("width", width)
+            .put("height", height)
+            .apply { steps?.let { put("steps", it) } }
+            .toString()
 
         fun schemaJson(): String = JSONObject()
             .put("name", NAME)
@@ -169,6 +88,152 @@ class ImageGenerationTool(context: Context) : ChatTool {
                 .put("required", JSONArray().put("prompt"))
                 .put("additionalProperties", false))
             .toString()
+    }
+}
+
+/** One image request accepted during a reply. [modelId] is resolved again when the queue is drained. */
+internal data class PendingImageRequest(
+    val prompt: String,
+    val negativePrompt: String,
+    val width: Int,
+    val height: Int,
+    val steps: Int?,
+    val modelId: String
+)
+
+/**
+ * Requests accepted while one chat reply runs. ChatViewModel opens it when the reply starts, drains it when the reply
+ * ends, and cancels it on user stop. Requests are refused outside an open reply (for example from the local API).
+ */
+internal object PendingImageQueue {
+    const val MAX_PER_REPLY = 4
+    private val lock = Any()
+    private var openSessionId: String? = null
+    private var cancelled = false
+    private val items = mutableListOf<PendingImageRequest>()
+
+    fun open(sessionId: String) = synchronized(lock) {
+        openSessionId = sessionId
+        cancelled = false
+        items.clear()
+    }
+
+    fun enqueue(request: PendingImageRequest): Boolean = synchronized(lock) {
+        if (openSessionId == null || cancelled || items.size >= MAX_PER_REPLY) return false
+        items.add(request)
+        true
+    }
+
+    /** Ends the reply: returns its requests unless the user stopped it, and stops accepting. */
+    fun close(sessionId: String): List<PendingImageRequest> = synchronized(lock) {
+        val result = if (openSessionId == sessionId && !cancelled) items.toList() else emptyList()
+        openSessionId = null
+        cancelled = false
+        items.clear()
+        result
+    }
+
+    /** User pressed stop: queued requests are dropped and new ones refused until the next [open]. */
+    fun cancelAll() = synchronized(lock) {
+        cancelled = true
+        items.clear()
+    }
+}
+
+/** Memory guard shared with the composer image path: the absolute RAM floor for ONNX and Bonsai. */
+internal object ImageMemoryPolicy {
+    const val LOW_RAM_MESSAGE = "Image generation on this device needs at least 8 GB of RAM."
+
+    fun refusal(totalRamGiB: Double, enforceRamFloor: Boolean): String? =
+        if (enforceRamFloor && totalRamGiB < T2iRamGate.MIN_TOTAL_RAM_GIB) LOW_RAM_MESSAGE else null
+}
+
+/** Result of one engine run. [steps] is null for engines without a step input. */
+internal data class ImageRunResult(
+    val imagePath: String,
+    val modelName: String,
+    val width: Int,
+    val height: Int,
+    val steps: Int?,
+    val seed: Long,
+    val elapsedMs: Long
+)
+
+/**
+ * Runs one queued request on the image engine of its model. Called by ChatViewModel after the chat model is released.
+ * Cancellation is handled by the caller through the engines' cancel calls, as for the composer image path.
+ */
+internal object ImageEngineRunner {
+    suspend fun run(
+        context: Context,
+        model: SelectedImageModel,
+        request: ImageRequest,
+        onProgress: (stage: String, step: Int, totalSteps: Int) -> Unit
+    ): ImageRunResult {
+        ImageMemoryPolicy.refusal(DeviceUtils.getTotalRamGB(context), enforceRamFloor = model.engine != ImageEngineKind.StableDiffusion)
+            ?.let { throw IllegalStateException(it) }
+        val outputDir = File(context.cacheDir, "generated_images").apply { mkdirs() }
+        fun savePng(bytes: ByteArray): String = File(outputDir, "generated_${UUID.randomUUID()}.png")
+            .also { it.writeBytes(bytes) }.absolutePath
+        return withContext(Dispatchers.IO) {
+            when (model.engine) {
+                ImageEngineKind.StableDiffusion -> {
+                    val sd = requireNotNull(model.sd)
+                    val engine = StableDiffusionEngine.getInstance(context)
+                    try {
+                        val result = engine.generate(
+                            modelId = sd.id,
+                            modelName = sd.name,
+                            modelPath = sd.modelFile.absolutePath,
+                            prompt = request.prompt,
+                            negativePrompt = request.negativePrompt,
+                            width = request.width,
+                            height = request.height,
+                            steps = request.steps ?: sd.defaults.steps,
+                            cfgScale = sd.defaults.cfgScale,
+                            sampleMethod = sd.defaults.sampler,
+                            seed = -1L,
+                            vaeTiling = true,
+                            onStageChanged = { stage -> onProgress(stage, 0, 0) },
+                            onStepProgress = { stage, step, total, _ -> onProgress(stage, step, total) },
+                            savePng = { bytes, _ -> savePng(bytes) }
+                        )
+                        ImageRunResult(result.imagePath, model.name, result.width, result.height, result.steps, result.seed, result.elapsedMs)
+                    } finally {
+                        // The chat model reloads lazily on its next turn; do not keep diffusion weights resident meanwhile.
+                        engine.unload()
+                    }
+                }
+                ImageEngineKind.OnnxT2i -> {
+                    val result = OnnxImageGenerator.getInstance(context).generate(
+                        model = requireNotNull(model.onnx),
+                        prompt = request.prompt,
+                        seed = OnnxImageGenerator.nextRandomSeed(),
+                        releaseAfterGeneration = true,
+                        onStageChanged = { stage -> onProgress(stage, 0, 0) },
+                        savePng = { bytes, _ -> savePng(bytes) }
+                    )
+                    ImageRunResult(result.imagePath, model.name, result.width, result.height, null, result.seed, result.elapsedMs)
+                }
+                ImageEngineKind.Bonsai -> {
+                    val bonsai = requireNotNull(model.bonsai)
+                    val (ramOk, ramMessage) = DeviceUtils.checkBonsaiAvailableRam(context, request.width)
+                    if (!ramOk) throw IllegalStateException(ramMessage)
+                    val steps = request.steps ?: ImageEngineLimits.BONSAI_DEFAULT_STEPS
+                    val result = BonsaiImageGenerator.getInstance(context).generate(
+                        model = bonsai,
+                        prompt = request.prompt,
+                        seed = OnnxImageGenerator.nextRandomSeed(),
+                        size = request.width,
+                        steps = steps,
+                        outputDir = File(context.cacheDir, "bonsai_out").apply { mkdirs() }
+                    ) { stage ->
+                        if (stage is BonsaiPipeline.Progress.Step) onProgress("Denoising step ${stage.k}/${stage.steps}", stage.k, stage.steps)
+                    }
+                    ImageRunResult(result.imageFile.absolutePath, model.name, result.width, result.height, steps, result.seed, result.elapsedMs)
+                }
+            }
+        }
     }
 }
 
@@ -272,21 +337,5 @@ internal object ImageRequestParser {
         }
         val (width, height) = size.split('x').map { it.toInt() }
         return Result.Ok(ImageRequest(prompt, negative, width, height, steps))
-    }
-}
-
-/**
- * Memory guard for a chat-initiated image. The chat model cannot be released while its own reply is running, so on
- * devices where the image engine needs the chat model's memory the request is refused with a clear message.
- */
-internal object ImageMemoryPolicy {
-    const val LOW_RAM_MESSAGE = "Image generation on this device needs at least 8 GB of RAM."
-    const val CHAT_BUSY_MESSAGE = "There is not enough memory to run the image model while the chat model is loaded, and the chat model cannot be unloaded in the middle of a reply. " +
-        "Ask for the image in a new message with the image model selected in the chat composer instead."
-
-    fun refusal(totalRamGiB: Double, chatLoaded: Boolean, enforceRamFloor: Boolean): String? = when {
-        enforceRamFloor && totalRamGiB < T2iRamGate.MIN_TOTAL_RAM_GIB -> LOW_RAM_MESSAGE
-        chatLoaded && totalRamGiB <= T2iRamGate.AUTO_UNLOAD_CHAT_MAX_RAM_GIB -> CHAT_BUSY_MESSAGE
-        else -> null
     }
 }

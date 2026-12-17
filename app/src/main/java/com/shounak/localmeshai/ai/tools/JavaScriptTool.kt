@@ -52,7 +52,7 @@ class JavaScriptTool(context: Context) : ChatTool {
         val future = SandboxHolder.get(appContext)
         val sandbox = try { future.awaitValue() } catch (failure: Exception) { SandboxHolder.reset(future); throw failure }
         val parameters = IsolateStartupParameters()
-        if (JavaScriptSandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
+        if (sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
             parameters.setMaxHeapSizeBytes(MAX_HEAP_BYTES)
         }
         val isolate = sandbox.createIsolate(parameters)
