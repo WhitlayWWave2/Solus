@@ -8,6 +8,7 @@ import android.util.Log
 import com.shounak.localmeshai.ai.RequestTerminalStatus
 import com.shounak.localmeshai.ai.tts.SpeechHighlightState
 import com.shounak.localmeshai.ai.tts.TinyVocaManager
+import com.shounak.localmeshai.ai.tts.TtsEngineSettings
 import com.shounak.localmeshai.models.state.VoiceAssetReadiness
 import com.shounak.localmeshai.models.state.VoiceModePhase
 import com.shounak.localmeshai.models.state.VoiceModeUiState
@@ -222,7 +223,7 @@ class VoiceConversationController(
         val readiness = VoiceAssetReadiness(
             hasSileroVad = VoiceModelCatalog.isInstalled(appContext, VoiceModelCatalog.SILERO_VAD),
             hasWhisperStt = VoiceModelCatalog.isInstalled(appContext, VoiceSttModels.selectedSpec(appContext)),
-            hasTinyVoca = tts.isModelDownloaded.value
+            hasTinyVoca = tts.isSpeechAvailableNow()
         )
         _uiState.update { it.copy(readiness = readiness) }
         return readiness
@@ -400,6 +401,10 @@ class VoiceConversationController(
                     if (!readiness.hasSileroVad) add(VoiceModelCatalog.SILERO_VAD)
                     // Imported local models cannot be downloaded; they must be re-imported instead.
                     if (!readiness.hasWhisperStt && sttSpec.isRemote) add(sttSpec)
+                    // A selected Piper read-aloud voice is downloaded here; TinyVoca is handled below.
+                    TtsEngineSettings.selectedPiperSpec(appContext)?.let { piper ->
+                        if (!readiness.hasTinyVoca && piper.isRemote && !VoiceModelCatalog.isInstalled(appContext, piper)) add(piper)
+                    }
                 }
                 if (missingSpecs.isNotEmpty()) {
                     val collector = launch {
@@ -426,7 +431,7 @@ class VoiceConversationController(
                     }
                 }
 
-                if (!tts.isModelDownloaded.value) {
+                if (!tts.isModelDownloaded.value && TtsEngineSettings.selectedPiperSpec(appContext) == null) {
                     _uiState.update {
                         it.copy(
                             isDownloadingAssets = true,

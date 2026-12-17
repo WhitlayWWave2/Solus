@@ -1,7 +1,6 @@
 package com.shounak.localmeshai.ai.voice
 
 import android.content.Context
-import com.shounak.localmeshai.utils.HuggingFaceModelResolver
 import com.shounak.localmeshai.utils.RepoFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -173,6 +172,37 @@ object VoiceModelCatalog {
         tokenizerSizeBytes = 2_480_617L,
         configSizeBytes = 1_332L,
         generationConfigSizeBytes = 3_897L
+    )
+
+    /** Piper voice (text-to-speech) files are stored under these names in the voice's directory. */
+    const val PIPER_ONNX_LOCAL_NAME = "voice.onnx"
+    const val PIPER_CONFIG_LOCAL_NAME = "voice.onnx.json"
+    const val PIPER_ES_MX_CLAUDE_HIGH_ID = "piper-es_MX-claude-high"
+
+    /** Optional Spanish (Mexico) Piper read-aloud voice; TinyVoca stays the default TTS. */
+    val PIPER_ES_MX_CLAUDE_HIGH = VoiceModelSpec(
+        id = PIPER_ES_MX_CLAUDE_HIGH_ID,
+        displayName = "Piper · Español (México) · claude",
+        repository = "rhasspy/piper-voices",
+        revision = "main",
+        description = "Piper neural Spanish (Mexico) voice 'claude', high quality, 22.05 kHz. Runs fully offline.",
+        artifacts = listOf(
+            VoiceRemoteArtifact(
+                id = "piper_es_mx_claude_high_onnx",
+                relativeUrl = "es/es_MX/claude/high/es_MX-claude-high.onnx",
+                localFileName = PIPER_ONNX_LOCAL_NAME,
+                expectedSizeBytes = 63_122_309L,
+                expectedSha256 = ""
+            ),
+            VoiceRemoteArtifact(
+                id = "piper_es_mx_claude_high_config",
+                relativeUrl = "es/es_MX/claude/high/es_MX-claude-high.onnx.json",
+                localFileName = PIPER_CONFIG_LOCAL_NAME,
+                expectedSizeBytes = 4_963L,
+                expectedSha256 = ""
+            )
+        ),
+        resolveHashesAtDownload = true
     )
 
     /**
@@ -352,13 +382,50 @@ object VoiceModelCatalog {
     }
 
     /** Resolves the repo's current commit and file hashes, then pins [spec] to that commit. */
-    internal suspend fun resolveAtCommit(spec: VoiceModelSpec, bearerToken: String?): VoiceModelSpec {
-        val info = HuggingFaceModelResolver.resolveRepository(
-            input = spec.repository,
-            token = bearerToken,
-            revision = spec.revision
-        ).getOrElse { throw IOException(it.message ?: "Could not resolve ${spec.repository}", it) }
-        return pinArtifactsToCommit(spec, info.commitSha, info.files)
+    /**
+     * Resolves the current commit of [spec]'s repository and lists only the folders that hold its
+     * artifacts (not the whole tree: rhasspy/piper-voices has thousands of files).
+     */
+    internal suspend fun resolveAtCommit(spec: VoiceModelSpec, bearerToken: String?): VoiceModelSpec =
+        withContext(Dispatchers.IO) {
+            val commitSha = hubGetJson(
+                "https://huggingface.co/api/models/${spec.repository}/revision/${spec.revision}",
+                bearerToken
+            ).let { org.json.JSONObject(it).optString("sha") }
+            if (commitSha.isBlank()) throw IOException("Could not resolve ${spec.repository}")
+            val dirs = spec.artifacts.map { it.relativeUrl.substringBeforeLast('/', "") }.distinct()
+            val files = dirs.flatMap { dir ->
+                val url = buildString {
+                    append("https://huggingface.co/api/models/${spec.repository}/tree/$commitSha")
+                    if (dir.isNotEmpty()) append("/").append(dir)
+                }
+                parseTreeListing(hubGetJson(url, bearerToken))
+            }
+            pinArtifactsToCommit(spec, commitSha, files)
+        }
+
+    /** Parses one Hub `tree` page: files only, sha256 from the LFS pointer when present. */
+    internal fun parseTreeListing(json: String): List<RepoFile> {
+        val arr = org.json.JSONArray(json)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.getJSONObject(i)
+            if (o.optString("type") != "file") return@mapNotNull null
+            val lfs = o.optJSONObject("lfs")
+            RepoFile(
+                path = o.getString("path"),
+                sizeBytes = lfs?.optLong("size", o.optLong("size")) ?: o.optLong("size"),
+                sha256 = lfs?.optString("oid")?.ifBlank { null }
+            )
+        }
+    }
+
+    private fun hubGetJson(url: String, bearerToken: String?): String {
+        val req = Request.Builder().url(url).header("Accept", "application/json")
+        if (!bearerToken.isNullOrBlank()) req.header("Authorization", "Bearer ${bearerToken.trim()}")
+        httpClient.newCall(req.build()).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("HTTP ${r.code} from Hugging Face")
+            return r.body.string()
+        }
     }
 
     /**

@@ -7556,7 +7556,9 @@ private fun ChatBubble(
                         val isSpeaking by ttsManager.isSpeaking.collectAsState()
                         val isInitializingTts by ttsManager.isInitializing.collectAsState()
                         val initializingTargetId by ttsManager.initializingTargetId.collectAsState()
-                        val isModelDownloaded by ttsManager.isModelDownloaded.collectAsState()
+                        val ttsDownloaded by ttsManager.isModelDownloaded.collectAsState()
+                        val ttsVoiceRevision by com.shounak.localmeshai.ai.voice.VoiceModelCatalog.revision.collectAsState()
+                        val isModelDownloaded = remember(ttsDownloaded, ttsVoiceRevision) { ttsManager.isSpeechAvailableNow() }
                         val speakingId by ttsManager.currentSpeakingId.collectAsState()
                         val isThisSpeaking = isSpeaking && speakingId == messageId
                         val isThisLoadingTts = isInitializingTts && initializingTargetId == messageId
@@ -7583,7 +7585,7 @@ private fun ChatBubble(
                                 icon = if (isThisSpeaking) AppIcons.Stop else AppIcons.Speak,
                                 contentDescription = when {
                                     isThisSpeaking -> "Stop reading"
-                                    !isModelDownloaded -> "Download TinyVoca in Voice settings to enable read aloud"
+                                    !isModelDownloaded -> "Download a read-aloud voice in Voice settings"
                                     else -> "Read aloud"
                                 },
                                 hazeState = hazeState,

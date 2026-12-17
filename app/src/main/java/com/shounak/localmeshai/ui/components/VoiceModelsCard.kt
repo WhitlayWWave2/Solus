@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shounak.localmeshai.ai.tts.PiperLocalImport
+import com.shounak.localmeshai.ai.tts.TinyVocaManager
+import com.shounak.localmeshai.ai.tts.TtsEngineSettings
 import com.shounak.localmeshai.ai.voice.VoiceModelCatalog
 import com.shounak.localmeshai.ai.voice.VoiceModelSpec
 import com.shounak.localmeshai.ai.voice.VoiceSttLocalImport
@@ -70,6 +73,29 @@ fun VoiceModelsCard(
     var importing by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
 
+    // Read-aloud voice (text-to-speech): TinyVoca by default, or a Piper voice.
+    val selectedTts = remember(revision) { TtsEngineSettings.selectedPiperSpec(context) }
+    val ttsPiperSpecs = remember(revision) { TtsEngineSettings.piperSpecs(context) }
+    val ttsSelectedInstalled = remember(revision) {
+        selectedTts?.let { VoiceModelCatalog.isInstalled(context, it) } == true
+    }
+    val tinyVocaDownloaded by TinyVocaManager.getInstance(context).isModelDownloaded.collectAsState()
+    var ttsMenuExpanded by remember { mutableStateOf(false) }
+    var pendingTtsDelete by remember { mutableStateOf<VoiceModelSpec?>(null) }
+    var ttsImporting by remember { mutableStateOf(false) }
+    var ttsImportError by remember { mutableStateOf<String?>(null) }
+
+    val ttsImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        ttsImporting = true
+        ttsImportError = null
+        scope.launch {
+            PiperLocalImport.importFromTree(context, uri)
+                .onFailure { ttsImportError = it.message ?: "Could not import this voice folder." }
+            ttsImporting = false
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         importing = true
@@ -99,6 +125,31 @@ fun VoiceModelsCard(
                     "Removes this model from local storage. You can download it again anytime."
                 } else {
                     "Removes this imported model from the app. Your original folder is not touched."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant
+            )
+        }
+    }
+
+    pendingTtsDelete?.let { target ->
+        GlassActionDialog(
+            hazeState = hazeState,
+            onDismiss = { pendingTtsDelete = null },
+            title = "Delete ${ttsMenuLabel(target)}?",
+            confirmLabel = "Delete",
+            destructive = true,
+            confirmEnabled = !downloadStatus.isDownloading,
+            onConfirm = {
+                pendingTtsDelete = null
+                TtsEngineSettings.delete(context, target)
+            }
+        ) {
+            Text(
+                text = if (target.isRemote) {
+                    "Removes this read-aloud voice from local storage. You can download it again anytime."
+                } else {
+                    "Removes this imported voice from the app. Your original folder is not touched."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant
@@ -205,6 +256,184 @@ fun VoiceModelsCard(
                     color = colors.error
                 )
             }
+
+            Text(
+                text = "Voice (text-to-speech)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurfaceVariant
+            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                SelectorField(
+                    text = selectedTts?.let { ttsMenuLabel(it) } ?: "TinyVoca (built-in, English)",
+                    subtitle = if (selectedTts == null) {
+                        if (tinyVocaDownloaded) "Built-in · Downloaded" else "Built-in · Not downloaded"
+                    } else {
+                        modelStatusText(selectedTts, ttsSelectedInstalled)
+                    },
+                    onClick = { ttsMenuExpanded = true },
+                    contentDescription = "Choose read-aloud voice"
+                )
+                GlassDropdownMenu(
+                    expanded = ttsMenuExpanded,
+                    onDismissRequest = { ttsMenuExpanded = false },
+                    hazeState = hazeState,
+                    modifier = Modifier
+                        .widthIn(min = 260.dp, max = 340.dp)
+                        .heightIn(max = 360.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "TinyVoca (built-in, English)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selectedTts == null) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selectedTts == null) colors.primary else colors.onSurface
+                            )
+                        },
+                        onClick = {
+                            ttsMenuExpanded = false
+                            TtsEngineSettings.select(context, TtsEngineSettings.TINYVOCA_ID)
+                        }
+                    )
+                    ttsPiperSpecs.forEach { spec ->
+                        val isSelected = spec.id == selectedTts?.id
+                        DropdownMenuItem(
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = ttsMenuLabel(spec),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) colors.primary else colors.onSurface
+                                    )
+                                    Text(
+                                        text = modelStatusText(spec, VoiceModelCatalog.isInstalled(context, spec)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = {
+                                ttsMenuExpanded = false
+                                TtsEngineSettings.select(context, spec.id)
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (selectedTts != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!ttsSelectedInstalled && selectedTts.isRemote && !downloadStatus.isDownloading) {
+                        LiquidGlassButton(
+                            onClick = {
+                                val token = AppSettings.getInstance(context).settings.value.huggingFaceToken
+                                scope.launch {
+                                    try {
+                                        VoiceModelCatalog.downloadMissingAssets(
+                                            context = context,
+                                            specs = listOf(selectedTts),
+                                            bearerToken = token
+                                        )
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            },
+                            hazeState = hazeState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.60f), RoundedCornerShape(10.dp)),
+                            shape = RoundedCornerShape(10.dp),
+                            tintColor = Color(0xFF38BDF8).copy(alpha = 0.25f),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(AppIcons.Download, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Download ${formatMb(selectedTts.totalSizeBytes)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                softWrap = true
+                            )
+                        }
+                    } else if (ttsSelectedInstalled) {
+                        LiquidGlassButton(
+                            onClick = { pendingTtsDelete = selectedTts },
+                            enabled = !downloadStatus.isDownloading,
+                            hazeState = hazeState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .border(0.8.dp, colors.error.copy(alpha = 0.40f), RoundedCornerShape(10.dp)),
+                            shape = RoundedCornerShape(10.dp),
+                            tintColor = colors.error.copy(alpha = 0.16f),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(AppIcons.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.error)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Delete Voice", style = MaterialTheme.typography.labelMedium, color = colors.error, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassButton(
+                    onClick = { ttsImportLauncher.launch(null) },
+                    enabled = !ttsImporting && !downloadStatus.isDownloading,
+                    hazeState = hazeState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    tintColor = colors.surfaceContainerHighest,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(AppIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (ttsImporting) "Importing…" else "Import Piper voice from folder",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                }
+                if (ttsImporting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF38BDF8)
+                    )
+                }
+            }
+
+            ttsImportError?.let { message ->
+                Text(
+                    text = "Import failed: $message",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.error
+                )
+            }
+
+            Text(
+                text = "Read-aloud voices: TinyVoca is built in and English only. Piper Español (México) is an optional " +
+                    "download; folder import accepts Spanish Piper voices (.onnx + .onnx.json) only for now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
 
             Text(
                 text = "Speech-to-text model",
@@ -520,6 +749,13 @@ private fun SelectorField(
         }
     }
 }
+
+private fun ttsMenuLabel(spec: VoiceModelSpec): String =
+    if (spec.id == VoiceModelCatalog.PIPER_ES_MX_CLAUDE_HIGH_ID) {
+        "Piper · Español (México) · claude (${formatMb(spec.totalSizeBytes)})"
+    } else {
+        spec.displayName
+    }
 
 private fun modelStatusText(spec: VoiceModelSpec, installed: Boolean): String = when {
     installed -> "Downloaded"
