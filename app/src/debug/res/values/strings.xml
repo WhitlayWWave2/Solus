@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fork-only test build label, so it is easy to tell apart from the official app. -->
+    <string name="app_name">Solus Advisor</string>
+</resources>
