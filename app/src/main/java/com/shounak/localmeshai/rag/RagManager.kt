@@ -1168,8 +1168,9 @@ class RagManager(
         if (modelId == embeddingEngine.algorithmId && modelId != EmbeddingModels.LEXICAL_ID) {
             setEmbeddingModel(EmbeddingModels.LEXICAL_ID).onFailure { return@withContext Result.failure(it) }
         }
-        val result = runCatching {
+        val result: Result<Unit> = runCatching {
             EmbeddingModels.find(ctx, modelId)?.let { EmbeddingModels.delete(ctx, it) }
+            Unit
         }
         _embeddingFilesRevision.value += 1
         result.exceptionOrNull()?.let { _embeddingStatus.value = EmbeddingModelStatus.Failed(it.message ?: it.javaClass.simpleName) }
