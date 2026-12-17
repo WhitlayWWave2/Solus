@@ -2,6 +2,8 @@ package com.shounak.localmeshai.rag.embedding
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.shounak.localmeshai.ai.hub.HubCompatibleModels
+import com.shounak.localmeshai.ai.hub.HubEmbedderCandidate
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -41,6 +43,21 @@ internal class EmbeddingModelRegistry(private val prefs: SharedPreferences) {
 
     fun localSpecs(): List<EmbeddingModels.Spec> = localEntries().map { it.toSpec() }
 
+    /** Embedders picked from the Hugging Face Hub; they download on use, like catalog entries. */
+    fun hubEntries(): List<HubEmbedderCandidate> = decodeHub(prefs.getString(KEY_HUB, null))
+
+    fun hubSpecs(): List<EmbeddingModels.Spec> = hubEntries().map { EmbeddingModels.hubSpec(it) }
+
+    fun putHub(candidate: HubEmbedderCandidate) {
+        val updated = hubEntries().filterNot { it.id == candidate.id } + candidate
+        check(prefs.edit().putString(KEY_HUB, encodeHub(updated)).commit()) { "Could not save the Hub model" }
+    }
+
+    fun removeHub(id: String) {
+        val updated = hubEntries().filterNot { it.id == id }
+        check(prefs.edit().putString(KEY_HUB, encodeHub(updated)).commit()) { "Could not forget the Hub model" }
+    }
+
     fun putLocal(entry: LocalModelEntry) {
         val updated = localEntries().filterNot { it.id == entry.id } + entry
         check(prefs.edit().putString(KEY_LOCAL, encodeLocal(updated)).commit()) { "Could not save the imported model" }
@@ -62,6 +79,23 @@ internal class EmbeddingModelRegistry(private val prefs: SharedPreferences) {
         const val PREFS_NAME = "embedding_models"
         private const val KEY_LOCAL = "local_models"
         private const val KEY_PINS = "catalog_pins"
+        private const val KEY_HUB = "hub_models"
+
+        internal fun encodeHub(entries: List<HubEmbedderCandidate>): String {
+            val array = JSONArray()
+            entries.forEach { array.put(HubCompatibleModels.embedderToJson(it)) }
+            return array.toString()
+        }
+
+        internal fun decodeHub(json: String?): List<HubEmbedderCandidate> {
+            if (json.isNullOrBlank()) return emptyList()
+            return try {
+                val array = JSONArray(json)
+                (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(HubCompatibleModels::embedderFromJson) }
+            } catch (e: JSONException) {
+                emptyList()
+            }
+        }
 
         fun from(context: Context): EmbeddingModelRegistry =
             EmbeddingModelRegistry(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))

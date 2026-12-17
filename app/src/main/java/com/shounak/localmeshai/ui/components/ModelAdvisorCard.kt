@@ -26,6 +26,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,10 @@ import com.shounak.localmeshai.advisor.ModelFit
 import com.shounak.localmeshai.advisor.ModelFitScorer
 import com.shounak.localmeshai.advisor.ModelStyle
 import com.shounak.localmeshai.advisor.UseCase
+import com.shounak.localmeshai.ai.hub.HubCompatibleModels
+import com.shounak.localmeshai.ai.hub.HubModelClient
+import com.shounak.localmeshai.ai.hub.HubVoiceRecommendations
+import com.shounak.localmeshai.ai.voice.VoiceSttModels
 import com.shounak.localmeshai.models.ModelInfo
 import com.shounak.localmeshai.models.ModelStatus
 import com.shounak.localmeshai.utils.GlassDispersionCard
@@ -45,6 +51,7 @@ import com.shounak.localmeshai.utils.LiquidGlassButton
 import com.shounak.localmeshai.utils.ModelMemoryAssessment
 import dev.chrisbanes.haze.HazeState
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -70,11 +77,11 @@ internal fun assessModelFit(model: ModelInfo, device: DeviceProfile): ModelFit =
 private sealed interface HubPanelState {
     data object Idle : HubPanelState
     data object NoToken : HubPanelState
-    data object VoiceUnavailable : HubPanelState
     data object Loading : HubPanelState
     data object Empty : HubPanelState
     data class Error(val reason: String) : HubPanelState
     data class Ready(val picks: List<HfRecommendation>) : HubPanelState
+    data class VoiceReady(val voices: HubVoiceRecommendations) : HubPanelState
 }
 
 @Composable
@@ -91,6 +98,9 @@ internal fun ModelAdvisorCard(
     var useCaseName by rememberSaveable { mutableStateOf(UseCase.Chat.name) }
     var styleName by rememberSaveable { mutableStateOf(ANY_STYLE_NAME) }
     var hubRefresh by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    // Speech picks follow the Español setting: English-only (.en) Whisper repos are hidden for Spanish.
+    val spanishOnly = VoiceSttModels.languageCode(context) == VoiceSttModels.LANGUAGE_SPANISH
     val useCase: UseCase = UseCase.entries.firstOrNull { it.name == useCaseName } ?: UseCase.Chat
     val selectedStyle: ModelStyle? = ModelStyle.entries.firstOrNull { it.name == styleName }
 
@@ -121,23 +131,37 @@ internal fun ModelAdvisorCard(
         useCase,
         selectedStyle,
         hubRefresh,
-        device
+        device,
+        spanishOnly
     ) {
         val profile = device
         if (huggingFaceToken.isBlank()) {
             value = HubPanelState.NoToken
-        } else if (useCase == UseCase.Voice) {
-            value = HubPanelState.VoiceUnavailable
         } else if (profile == null) {
             value = HubPanelState.Idle
         } else {
             value = HubPanelState.Loading
             delay(HUB_DEBOUNCE_MS)
-            val result = HfModelRecommender.recommend(huggingFaceToken, useCase, selectedStyle, profile)
-            value = result.fold(
-                onSuccess = { picks -> if (picks.isEmpty()) HubPanelState.Empty else HubPanelState.Ready(picks) },
-                onFailure = { error -> HubPanelState.Error(error.message ?: "unknown error") }
-            )
+            if (useCase == UseCase.Voice) {
+                value = try {
+                    val voices = HubModelClient.recommendVoices(huggingFaceToken, spanishOnly)
+                    if (voices.speech.isEmpty() && voices.piper.isEmpty()) {
+                        HubPanelState.Empty
+                    } else {
+                        HubPanelState.VoiceReady(voices)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    HubPanelState.Error(e.message ?: "unknown error")
+                }
+            } else {
+                val result = HfModelRecommender.recommend(huggingFaceToken, useCase, selectedStyle, profile)
+                value = result.fold(
+                    onSuccess = { picks -> if (picks.isEmpty()) HubPanelState.Empty else HubPanelState.Ready(picks) },
+                    onFailure = { error -> HubPanelState.Error(error.message ?: "unknown error") }
+                )
+            }
         }
     }.value
 
@@ -251,6 +275,7 @@ internal fun ModelAdvisorCard(
                 panel = hubState,
                 hasToken = huggingFaceToken.isNotBlank(),
                 useCase = useCase,
+                totalRamGiB = device?.totalRamGiB ?: 0.0,
                 onRefresh = { hubRefresh++ },
                 onOpenRepo = onOpenHfRepo
             )
@@ -266,26 +291,19 @@ internal fun ModelAdvisorCard(
     }
 }
 
-/** "From Hugging Face" block: token prompt, Voice notice, or the ranked Hub picks. */
+/** "From Hugging Face" block: token prompt, or the ranked Hub picks for the category. */
 @Composable
 private fun HubSection(
     panel: HubPanelState,
     hasToken: Boolean,
     useCase: UseCase,
+    totalRamGiB: Double,
     onRefresh: () -> Unit,
     onOpenRepo: (String) -> Unit
 ) {
     if (!hasToken) {
         Text(
             "Add a Hugging Face token in Settings to get recommendations from the Hub.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        return
-    }
-    if (useCase == UseCase.Voice) {
-        Text(
-            "Hub recommendations are not available for Voice yet.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -308,14 +326,18 @@ private fun HubSection(
     }
     when (panel) {
         HubPanelState.Idle -> Unit
-        HubPanelState.NoToken, HubPanelState.VoiceUnavailable -> Unit
+        HubPanelState.NoToken -> Unit
         HubPanelState.Loading -> Text(
-            "Searching the Hub…",
+            "Searching the Hub and checking files…",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         HubPanelState.Empty -> Text(
-            "No GGUF repos on the Hub matched that fit this phone.",
+            if (useCase == UseCase.Voice) {
+                "No Whisper ONNX or Spanish Piper repos on the Hub fit this phone."
+            } else {
+                "No Hub repos with a variant Solus can load for ${useCase.label} fit this phone."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -326,16 +348,17 @@ private fun HubSection(
         )
         is HubPanelState.Ready -> panel.picks.forEach { pick ->
             val candidate = pick.candidate
+            val variant = pick.variantName?.let { HubCompatibleModels.quantTag(it) ?: it }
+            val sizeText = pick.variantSizeBytes?.let { String.format(Locale.US, "%.1f GB file", it / 1e9) }
+                ?: String.format(Locale.US, "~%.1f GB est.", pick.requiredGiB)
             Text(
-                String.format(
-                    Locale.US,
-                    "%s — ~%.1fB params · ~%.1f GB Q4 — %s — %,d downloads",
+                listOfNotNull(
                     candidate.repoId,
-                    (candidate.parameters ?: 0L) / 1e9,
-                    pick.requiredGiB,
+                    variant,
+                    sizeText,
                     pick.level.label,
-                    candidate.downloads
-                ),
+                    String.format(Locale.US, "%,d downloads", candidate.downloads)
+                ).joinToString(" — "),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenRepo(candidate.repoId) }
@@ -344,6 +367,66 @@ private fun HubSection(
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
+        is HubPanelState.VoiceReady -> VoiceRows(panel.voices, totalRamGiB = totalRamGiB)
+    }
+}
+
+/**
+ * Voice picks from the Hub: the top Whisper ONNX repos and Spanish Piper voices, each with its fit against
+ * this phone's RAM. Tapping a row explains where to install it; installing happens in the Specialized menu.
+ */
+@Composable
+private fun VoiceRows(voices: HubVoiceRecommendations, totalRamGiB: Double) {
+    var tapped by remember { mutableStateOf<String?>(null) }
+    val colors = MaterialTheme.colorScheme
+    if (voices.speech.isNotEmpty()) {
+        Text("Speech-to-text (Whisper ONNX)", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        voices.speech.forEach { candidate ->
+            val hint = HubCompatibleModels.ramHint(candidate.totalBytes, totalRamGiB)
+            VoiceRow(
+                title = candidate.repoId,
+                detail = (if (candidate.englishOnly) "English only" else "Multilingual") + " · " + hint.text,
+                heavy = hint.verdict == com.shounak.localmeshai.ai.hub.RamVerdict.Heavy,
+                onTap = { tapped = candidate.repoId }
+            )
+        }
+    }
+    if (voices.piper.isNotEmpty()) {
+        Text("Spanish voices (Piper)", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        voices.piper.forEach { voice ->
+            val hint = HubCompatibleModels.ramHint(voice.totalBytes, totalRamGiB)
+            VoiceRow(
+                title = voice.displayName,
+                detail = "${voice.languageCode} · ${voice.quality} · " + hint.text,
+                heavy = hint.verdict == com.shounak.localmeshai.ai.hub.RamVerdict.Heavy,
+                onTap = { tapped = voice.displayName }
+            )
+        }
+    }
+    tapped?.let { name ->
+        Text(
+            "To install $name, open Voice models in the Specialized menu and choose it under Browse Hugging Face.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun VoiceRow(title: String, detail: String, heavy: Boolean, onTap: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onTap)
+            .padding(vertical = 6.dp)
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        Text(
+            detail,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (heavy) Color(0xFFF59E0B) else colors.onSurfaceVariant
+        )
     }
 }
 

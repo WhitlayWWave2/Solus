@@ -286,7 +286,7 @@ object VoiceModelCatalog {
         directoryForId(context, spec.id)
 
     internal fun directoryForId(context: Context, id: String): File =
-        File(context.filesDir, "voice/$id")
+        File(context.filesDir, "voice/" + id.replace('/', '_'))
 
     /** Bumps [revision] so observers re-read selection or installed state. */
     internal fun notifyChanged() {

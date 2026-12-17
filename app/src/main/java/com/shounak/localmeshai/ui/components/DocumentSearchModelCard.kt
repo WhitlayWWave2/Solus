@@ -35,10 +35,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shounak.localmeshai.ai.hub.HubEmbedderCandidate
+import com.shounak.localmeshai.ai.hub.HubModelClient
 import com.shounak.localmeshai.rag.EmbeddingModelStatus
 import com.shounak.localmeshai.rag.RagManager
 import com.shounak.localmeshai.rag.embedding.EmbeddingModels
 import com.shounak.localmeshai.utils.AppSettings
+import com.shounak.localmeshai.utils.DeviceUtils
 import com.shounak.localmeshai.utils.GlassDropdownMenu
 import com.shounak.localmeshai.utils.LiquidGlassButton
 import com.shounak.localmeshai.utils.glassEffect
@@ -87,6 +90,9 @@ fun DocumentSearchModelCard(hazeState: HazeState, modifier: Modifier = Modifier)
     val sizeLabel = megabytesLabel(spec.downloadBytes)
 
     var confirmDelete by remember { mutableStateOf(false) }
+    var browsingHub by remember { mutableStateOf(false) }
+    val hubToken = settings.huggingFaceToken
+    val totalRamGb = remember { DeviceUtils.getTotalRamGB(context) }
     var localError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -108,6 +114,24 @@ fun DocumentSearchModelCard(hazeState: HazeState, modifier: Modifier = Modifier)
                 }
             }
         }
+    }
+
+    if (browsingHub) {
+        HubBrowseDialog(
+            hazeState = hazeState,
+            title = "Embedding models on Hugging Face",
+            load = { embedderBrowseItems(HubModelClient.embedders(hubToken), totalRamGb) },
+            onPick = { item ->
+                browsingHub = false
+                (item.payload as? HubEmbedderCandidate)?.let { candidate ->
+                    val registered = EmbeddingModels.registerHub(context, candidate)
+                    selectedId = registered.id
+                    appSettings.updateSettings { it.copy(embeddingModelPromptSkipped = false) }
+                    ragManager.requestEmbeddingModel(registered.id)
+                }
+            },
+            onDismiss = { browsingHub = false }
+        )
     }
 
     if (confirmDelete) {
@@ -273,6 +297,10 @@ fun DocumentSearchModelCard(hazeState: HazeState, modifier: Modifier = Modifier)
                                 selectedId = option.id
                             }
                         )
+                    }
+                    HubBrowseMenuItem(hasToken = hubToken.isNotBlank()) {
+                        menuOpen = false
+                        browsingHub = true
                     }
                 }
             }

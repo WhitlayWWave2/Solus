@@ -3,9 +3,13 @@ package com.shounak.localmeshai.ai.voice
 import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
+import com.shounak.localmeshai.ai.hub.HubCompatibleModels
+import com.shounak.localmeshai.ai.hub.HubSttCandidate
 import com.shounak.localmeshai.utils.DeviceUtils
 import com.shounak.localmeshai.utils.ModelMemoryAssessment
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONException
 
 /** A speech-to-text model the user imported from a folder on the phone. */
 data class LocalSttModel(val id: String, val name: String)
@@ -33,6 +37,7 @@ object VoiceSttModels {
     private const val KEY_SELECTED_ID = "selected_stt_model_id"
     private const val KEY_LANGUAGE = "stt_language"
     private const val KEY_LOCAL_IDS = "local_stt_model_ids"
+    private const val KEY_HUB_MODELS = "hub_stt_models"
     private fun localNameKey(id: String) = "local_stt_name_$id"
 
     /** Built-in models in the order the picker shows them. */
@@ -55,7 +60,8 @@ object VoiceSttModels {
         else -> spec.displayName
     }
 
-    fun isMultilingual(spec: VoiceModelSpec): Boolean = spec.id != TINY_EN_ID
+    /** English-only models (Tiny EN and Hub `.en` repos) get no language picker. */
+    fun isMultilingual(spec: VoiceModelSpec): Boolean = spec.id != TINY_EN_ID && !spec.id.endsWith(".en")
 
     fun localModels(context: Context): List<LocalSttModel> {
         val p = prefs(context)
@@ -64,14 +70,60 @@ object VoiceSttModels {
             .mapNotNull { id -> p.getString(localNameKey(id), null)?.let { LocalSttModel(id, it) } }
     }
 
-    /** Built-in models first, then imported ones. */
+    /** Whisper ONNX repos from the Hugging Face Hub that the user picked from the browser. */
+    fun hubModels(context: Context): List<HubSttCandidate> {
+        val raw = prefs(context).getString(KEY_HUB_MODELS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(HubCompatibleModels::sttFromJson) }
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    /** Spec for a Hub repo: remote, so it downloads through the normal voice downloader (pinned at download). */
+    fun hubSpec(candidate: HubSttCandidate): VoiceModelSpec = VoiceModelSpec(
+        id = candidate.id,
+        displayName = "HF: ${candidate.repoId}",
+        repository = candidate.repoId,
+        revision = "main",
+        description = "Whisper ONNX from the Hugging Face Hub" +
+            if (candidate.englishOnly) " (English only)." else " (multilingual).",
+        artifacts = candidate.artifacts.map { artifact ->
+            VoiceRemoteArtifact(
+                id = "${candidate.id}_${artifact.localName}",
+                relativeUrl = artifact.relativeUrl,
+                localFileName = artifact.localName,
+                expectedSizeBytes = artifact.sizeBytes,
+                expectedSha256 = ""
+            )
+        },
+        resolveHashesAtDownload = true
+    )
+
+    /** Built-in models first, then imported ones, then Hub repos. */
     fun allSpecs(context: Context): List<VoiceModelSpec> =
-        builtIn + localModels(context).map { localSpec(context, it) }
+        builtIn + localModels(context).map { localSpec(context, it) } + hubModels(context).map { hubSpec(it) }
 
     fun specFor(context: Context, id: String): VoiceModelSpec? {
         builtIn.firstOrNull { it.id == id }?.let { return it }
+        hubModels(context).firstOrNull { it.id == id }?.let { return hubSpec(it) }
         return localModels(context).firstOrNull { it.id == id }?.let { localSpec(context, it) }
     }
+
+    /** Saves a Hub Whisper repo (replacing the same repo), selects it and notifies observers. */
+    fun registerHub(context: Context, candidate: HubSttCandidate): VoiceModelSpec {
+        val kept = hubModels(context).filterNot { it.id == candidate.id } + candidate
+        val arr = JSONArray()
+        kept.forEach { arr.put(HubCompatibleModels.sttToJson(it)) }
+        prefs(context).edit()
+            .putString(KEY_HUB_MODELS, arr.toString())
+            .putString(KEY_SELECTED_ID, candidate.id)
+            .apply()
+        VoiceModelCatalog.notifyChanged()
+        return hubSpec(candidate)
+    }
+
 
     fun selectedId(context: Context): String =
         prefs(context).getString(KEY_SELECTED_ID, TINY_EN_ID)?.takeIf { it.isNotBlank() } ?: TINY_EN_ID
@@ -161,6 +213,12 @@ object VoiceSttModels {
         if (localModels(context).any { it.id == spec.id }) {
             val ids = p.getStringSet(KEY_LOCAL_IDS, emptySet()).orEmpty() - spec.id
             editor.putStringSet(KEY_LOCAL_IDS, ids).remove(localNameKey(spec.id))
+        }
+        if (hubModels(context).any { it.id == spec.id }) {
+            val kept = hubModels(context).filterNot { it.id == spec.id }
+            val arr = JSONArray()
+            kept.forEach { arr.put(HubCompatibleModels.sttToJson(it)) }
+            editor.putString(KEY_HUB_MODELS, arr.toString())
         }
         if (selectedId(context) == spec.id) {
             editor.putString(KEY_SELECTED_ID, TINY_EN_ID)

@@ -185,6 +185,7 @@ object ModelFitScorer {
             }
             UseCase.Vision -> task == ModelTask.VisionLanguage || model.supportsVisionInput || model.supportsVision
             UseCase.Multimodal -> model.isMultimodal || (model.supportsVision && model.supportsAudio)
+            UseCase.Image -> task == ModelTask.ImageGeneration
             UseCase.Voice -> task == ModelTask.SpeechRecognition || model.supportsAudioInput || model.supportsAudio
         }
     }

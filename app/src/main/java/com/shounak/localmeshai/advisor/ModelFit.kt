@@ -29,6 +29,7 @@ enum class UseCase(val label: String) {
     Code("Code"),
     Vision("Vision"),
     Multimodal("Multimodal"),
+    Image("Image"),
     Voice("Voice")
 }
 

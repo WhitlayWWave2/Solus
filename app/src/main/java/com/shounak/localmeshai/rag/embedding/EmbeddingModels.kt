@@ -2,6 +2,8 @@ package com.shounak.localmeshai.rag.embedding
 
 import android.content.Context
 import android.net.Uri
+import com.shounak.localmeshai.ai.hub.HubCompatibleModels
+import com.shounak.localmeshai.ai.hub.HubEmbedderCandidate
 import com.shounak.localmeshai.utils.AppSettings
 import com.shounak.localmeshai.utils.abortTransportOnCancellation
 import kotlinx.coroutines.Dispatchers
@@ -145,9 +147,32 @@ object EmbeddingModels {
     /** Catalog entry or model imported from a folder. */
     fun find(context: Context, id: String): Spec? =
         find(id) ?: registry(context).localSpecs().firstOrNull { it.id == id }
+            ?: registry(context).hubSpecs().firstOrNull { it.id == id }
 
-    /** Every model the picker offers: the catalog, then imported folders. */
-    fun options(context: Context): List<Spec> = all + registry(context).localSpecs()
+    /** Every model the picker offers: the catalog, then imported folders, then Hub picks. */
+    fun options(context: Context): List<Spec> = all + registry(context).localSpecs() + registry(context).hubSpecs()
+
+    /** Spec for a Hub embedder. Its files are pinned to a commit and checksummed on first download. */
+    fun hubSpec(candidate: HubEmbedderCandidate): Spec = Spec(
+        id = candidate.id,
+        displayName = "HF: ${candidate.repoId}",
+        repository = candidate.repoId,
+        revision = "main",
+        dimension = candidate.dimension,
+        queryPrefix = "",
+        // Untuned: same calibration as potion-base-2M. Hub models have no reference scores here.
+        calibrationFloor = 0.15f,
+        calibrationSpan = 0.50f,
+        model = RemoteFile(remotePath = candidate.model.relativeUrl, localName = candidate.model.localName, sizeBytes = candidate.model.sizeBytes, sha256 = ""),
+        vocab = RemoteFile(remotePath = candidate.vocab.relativeUrl, localName = candidate.vocab.localName, sizeBytes = candidate.vocab.sizeBytes, sha256 = ""),
+        languageNote = if (candidate.multilingual) "Hub · multilingual" else "Hub · check model card"
+    )
+
+    /** Saves a Hub embedder so it can be downloaded and used like a catalog entry. */
+    fun registerHub(context: Context, candidate: HubEmbedderCandidate): Spec {
+        registry(context).putHub(candidate)
+        return hubSpec(candidate)
+    }
 
     /** Options whose files are on disk. */
     fun installed(context: Context): List<Spec> = options(context).filter { isInstalled(context, it) }
@@ -163,7 +188,8 @@ object EmbeddingModels {
     fun active(context: Context): Spec? =
         find(context, selectedId(context))?.takeIf { isInstalled(context, it) }
 
-    fun directory(context: Context, spec: Spec): File = File(context.filesDir, "embeddings/${spec.id}")
+    fun directory(context: Context, spec: Spec): File =
+        File(context.filesDir, "embeddings/" + spec.id.replace('/', '_'))
 
     fun isInstalled(context: Context, spec: Spec): Boolean = isInstalled(directory(context, spec), spec)
 
@@ -189,6 +215,7 @@ object EmbeddingModels {
         val dir = directory(context, spec)
         check(!dir.exists() || dir.deleteRecursively()) { "Could not remove ${spec.displayName} files. Retry deleting the search model." }
         if (!spec.isRemote) registry(context).removeLocal(spec.id)
+        if (spec.id.startsWith(HubCompatibleModels.EMBED_ID_PREFIX)) registry(context).removeHub(spec.id)
     }
 
     /**

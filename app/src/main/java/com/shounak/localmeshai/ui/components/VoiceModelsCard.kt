@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shounak.localmeshai.ai.hub.HubModelClient
+import com.shounak.localmeshai.ai.hub.HubPiperVoice
+import com.shounak.localmeshai.ai.hub.HubSttCandidate
 import com.shounak.localmeshai.ai.tts.PiperLocalImport
 import com.shounak.localmeshai.ai.tts.TinyVocaManager
 import com.shounak.localmeshai.ai.tts.TtsEngineSettings
@@ -29,6 +32,7 @@ import com.shounak.localmeshai.ai.voice.VoiceSttLocalImport
 import com.shounak.localmeshai.ai.voice.VoiceSttModels
 import com.shounak.localmeshai.features.GlassActionDialog
 import com.shounak.localmeshai.utils.AppSettings
+import com.shounak.localmeshai.utils.DeviceUtils
 import com.shounak.localmeshai.utils.GlassDropdownMenu
 import com.shounak.localmeshai.utils.LiquidGlassButton
 import com.shounak.localmeshai.utils.glassEffect
@@ -84,6 +88,12 @@ fun VoiceModelsCard(
     var pendingTtsDelete by remember { mutableStateOf<VoiceModelSpec?>(null) }
     var ttsImporting by remember { mutableStateOf(false) }
     var ttsImportError by remember { mutableStateOf<String?>(null) }
+
+    // Hugging Face browser: needs a saved token; the list is built when the dialog opens.
+    val hfToken = AppSettings.getInstance(context).settings.collectAsState().value.huggingFaceToken
+    val hasHfToken = hfToken.isNotBlank()
+    val totalRamGb = remember { DeviceUtils.getTotalRamGB(context) }
+    var hubBrowse by remember { mutableStateOf<HubBrowseTarget?>(null) }
 
     val ttsImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -153,6 +163,54 @@ fun VoiceModelsCard(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant
+            )
+        }
+    }
+
+    hubBrowse?.let { target ->
+        when (target) {
+            HubBrowseTarget.Speech -> HubBrowseDialog(
+                hazeState = hazeState,
+                title = "Speech models on Hugging Face",
+                load = {
+                    val spanishOnly = VoiceSttModels.languageCode(context) == VoiceSttModels.LANGUAGE_SPANISH
+                    sttBrowseItems(HubModelClient.speechModels(hfToken, spanishOnly), totalRamGb)
+                },
+                onPick = { item ->
+                    hubBrowse = null
+                    (item.payload as? HubSttCandidate)?.let { candidate ->
+                        val spec = VoiceSttModels.registerHub(context, candidate)
+                        scope.launch {
+                            try {
+                                VoiceModelCatalog.downloadMissingAssets(context, listOf(spec), bearerToken = hfToken)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                },
+                onDismiss = { hubBrowse = null }
+            )
+            HubBrowseTarget.ReadAloud -> HubBrowseDialog(
+                hazeState = hazeState,
+                title = "Spanish voices on Hugging Face",
+                load = { piperBrowseItems(HubModelClient.spanishPiperVoices(hfToken), totalRamGb) },
+                onPick = { item ->
+                    hubBrowse = null
+                    (item.payload as? HubPiperVoice)?.let { voice ->
+                        val spec = TtsEngineSettings.registerHub(context, voice)
+                        scope.launch {
+                            try {
+                                VoiceModelCatalog.downloadMissingAssets(context, listOf(spec), bearerToken = hfToken)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                },
+                onDismiss = { hubBrowse = null }
             )
         }
     }
@@ -320,6 +378,10 @@ fun VoiceModelsCard(
                             }
                         )
                     }
+                    HubBrowseMenuItem(hasToken = hasHfToken) {
+                        ttsMenuExpanded = false
+                        hubBrowse = HubBrowseTarget.ReadAloud
+                    }
                 }
             }
 
@@ -479,6 +541,10 @@ fun VoiceModelsCard(
                                 VoiceSttModels.select(context, spec.id)
                             }
                         )
+                    }
+                    HubBrowseMenuItem(hasToken = hasHfToken) {
+                        sttMenuExpanded = false
+                        hubBrowse = HubBrowseTarget.Speech
                     }
                 }
             }
@@ -749,6 +815,9 @@ private fun SelectorField(
         }
     }
 }
+
+/** Which picker opened the Hugging Face browser. */
+private enum class HubBrowseTarget { Speech, ReadAloud }
 
 private fun ttsMenuLabel(spec: VoiceModelSpec): String =
     if (spec.id == VoiceModelCatalog.PIPER_ES_MX_CLAUDE_HIGH_ID) {

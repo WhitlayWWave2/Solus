@@ -3,11 +3,15 @@ package com.shounak.localmeshai.ai.tts
 import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
+import com.shounak.localmeshai.ai.hub.HubCompatibleModels
+import com.shounak.localmeshai.ai.hub.HubPiperVoice
 import com.shounak.localmeshai.ai.voice.VoiceModelCatalog
 import com.shounak.localmeshai.ai.voice.VoiceModelSpec
 import com.shounak.localmeshai.ai.voice.VoiceRemoteArtifact
 import com.shounak.localmeshai.utils.ModelMemoryAssessment
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONException
 
 /** An imported Piper voice folder, registered under `Local: <name>`. */
 data class LocalPiperVoice(val id: String, val name: String)
@@ -24,6 +28,7 @@ object TtsEngineSettings {
     private const val PREFS_NAME = "tts_engine_settings"
     private const val KEY_SELECTED_ID = "selected_tts_engine_id"
     private const val KEY_LOCAL_IDS = "local_piper_voice_ids"
+    private const val KEY_HUB_VOICES = "hub_piper_voices"
     private fun localNameKey(id: String) = "local_piper_name_$id"
 
     /** Built-in Piper voices in picker order. */
@@ -39,12 +44,62 @@ object TtsEngineSettings {
             .mapNotNull { id -> p.getString(localNameKey(id), null)?.let { LocalPiperVoice(id, it) } }
     }
 
-    /** Built-in voices first, then imported ones. */
+    /** Spanish Piper voices picked from the Hugging Face Hub (rhasspy/piper-voices). */
+    fun hubVoices(context: Context): List<HubPiperVoice> {
+        val raw = prefs(context).getString(KEY_HUB_VOICES, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(HubCompatibleModels::piperFromJson) }
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    /** Spec for a Hub voice: remote, pinned and verified at download (see VoiceModelCatalog.resolveAtCommit). */
+    fun hubSpec(voice: HubPiperVoice): VoiceModelSpec = VoiceModelSpec(
+        id = voice.id,
+        displayName = "Piper · ${voice.displayName} (${voice.languageCode}, ${voice.quality})",
+        repository = HubCompatibleModels.PIPER_REPO,
+        revision = "main",
+        description = "Piper Spanish voice from the Hugging Face Hub (rhasspy/piper-voices). Runs fully offline.",
+        artifacts = listOf(
+            VoiceRemoteArtifact(
+                id = "${voice.id}_onnx",
+                relativeUrl = voice.onnx.relativeUrl,
+                localFileName = voice.onnx.localName,
+                expectedSizeBytes = voice.onnx.sizeBytes,
+                expectedSha256 = ""
+            ),
+            VoiceRemoteArtifact(
+                id = "${voice.id}_config",
+                relativeUrl = voice.config.relativeUrl,
+                localFileName = voice.config.localName,
+                expectedSizeBytes = voice.config.sizeBytes,
+                expectedSha256 = ""
+            )
+        ),
+        resolveHashesAtDownload = true
+    )
+
+    /** Built-in voices first, then imported ones, then Hub voices. */
     fun piperSpecs(context: Context): List<VoiceModelSpec> =
-        builtInPiper + localVoices(context).map { localSpec(context, it) }
+        builtInPiper + localVoices(context).map { localSpec(context, it) } + hubVoices(context).map { hubSpec(it) }
 
     fun specFor(context: Context, id: String): VoiceModelSpec? =
         piperSpecs(context).firstOrNull { it.id == id }
+
+    /** Saves a Hub voice (replacing the same key), selects it and notifies observers. */
+    fun registerHub(context: Context, voice: HubPiperVoice): VoiceModelSpec {
+        val kept = hubVoices(context).filterNot { it.id == voice.id } + voice
+        val arr = JSONArray()
+        kept.forEach { arr.put(HubCompatibleModels.piperToJson(it)) }
+        prefs(context).edit()
+            .putString(KEY_HUB_VOICES, arr.toString())
+            .putString(KEY_SELECTED_ID, voice.id)
+            .apply()
+        VoiceModelCatalog.notifyChanged()
+        return hubSpec(voice)
+    }
 
     fun selectedId(context: Context): String =
         prefs(context).getString(KEY_SELECTED_ID, TINYVOCA_ID)?.takeIf { it.isNotBlank() } ?: TINYVOCA_ID
@@ -127,6 +182,11 @@ object TtsEngineSettings {
         if (localVoices(context).any { it.id == spec.id }) {
             val ids = p.getStringSet(KEY_LOCAL_IDS, emptySet()).orEmpty() - spec.id
             editor.putStringSet(KEY_LOCAL_IDS, ids).remove(localNameKey(spec.id))
+        }
+        if (hubVoices(context).any { it.id == spec.id }) {
+            val arr = JSONArray()
+            hubVoices(context).filterNot { it.id == spec.id }.forEach { arr.put(HubCompatibleModels.piperToJson(it)) }
+            editor.putString(KEY_HUB_VOICES, arr.toString())
         }
         if (selectedId(context) == spec.id) {
             editor.putString(KEY_SELECTED_ID, TINYVOCA_ID)

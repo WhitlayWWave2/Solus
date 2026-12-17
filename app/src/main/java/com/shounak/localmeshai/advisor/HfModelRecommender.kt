@@ -1,8 +1,16 @@
 package com.shounak.localmeshai.advisor
 
+import com.shounak.localmeshai.models.ModelFormat
+import com.shounak.localmeshai.utils.HuggingFaceModelResolver
+import com.shounak.localmeshai.utils.ModelVariant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
@@ -15,10 +23,11 @@ import org.json.JSONArray
 import org.json.JSONException
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
-/** One GGUF repo from the Hub search, reduced to what the advisor needs. */
+/** One repo from the Hub search, reduced to what the advisor needs. */
 data class HfCandidate(
     val repoId: String,
     /** Total parameter count from the Hub's `gguf.total`; null when the Hub did not report it. */
@@ -30,11 +39,17 @@ data class HfCandidate(
     val styles: Set<ModelStyle>
 )
 
-/** A candidate that fits this phone, with its estimated Q4 requirement. */
+/**
+ * A candidate that Solus can load for the selected category, with the variant that was checked.
+ * [requiredGiB] comes from the variant's real file size when the Hub reports it, otherwise from the
+ * parameter estimate. [variantName] is the file or pipeline name, e.g. "Model-Q4_K_M".
+ */
 data class HfRecommendation(
     val candidate: HfCandidate,
     val level: FitLevel,
-    val requiredGiB: Double
+    val requiredGiB: Double,
+    val variantName: String? = null,
+    val variantSizeBytes: Long? = null
 )
 
 /** Search string and optional pipeline filter for one category / style choice. */
@@ -42,20 +57,27 @@ internal data class HfQuery(val search: String, val pipelineTag: String? = null)
 
 /**
  * Hugging Face Hub recommendations for the model advisor. Network calls happen only when [recommend]
- * is invoked (the card does so only when a token is saved). The token is sent as a bearer header and
- * is never logged or included in error messages.
+ * is invoked (the card does so only when a token is saved). Each top search hit is resolved with
+ * [HuggingFaceModelResolver] so that only repos with a variant Solus can load for the category are shown.
+ * The token is sent as a bearer header and is never logged or included in error messages.
  */
 object HfModelRecommender {
     private const val API_URL = "https://huggingface.co/api/models"
     private const val IMAGE_TEXT_PIPELINE = "image-text-to-text"
+    private const val TEXT_TO_IMAGE_PIPELINE = "text-to-image"
     private const val RESULT_LIMIT = 40
     private const val DISPLAY_LIMIT = 5
+    /** Top search hits (by downloads) whose files are resolved per request. */
+    internal const val RESOLVE_LIMIT = 12
+    internal const val RESOLVE_CONCURRENCY = 3
     private const val BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0
+    private const val PORTABLE_PIPELINE_PREFIX = "Complete diffusion pipeline"
 
     /** Q4_K_M averages about 4.85 bits per weight. */
     internal const val Q4_BITS_PER_PARAM = 4.85
 
     private val EXPAND_FIELDS = listOf("gguf", "downloads", "likes", "pipeline_tag", "tags")
+    private val TEXT_FORMATS = setOf(ModelFormat.GGUF, ModelFormat.LiteRtLm, ModelFormat.MediaPipeTask)
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -64,12 +86,16 @@ object HfModelRecommender {
             .build()
     }
 
+    /** Resolved variants per repo, kept for the session so each repo is resolved once. */
+    private val resolvedCache = ConcurrentHashMap<String, List<ModelVariant>>()
+
     /** Lowercase style token used as a search term, e.g. "abliterated", "reasoning". */
     internal fun styleSearchTerm(style: ModelStyle?): String? = style?.name?.lowercase(Locale.ROOT)
 
     /**
-     * Search plan for a category. Null for [UseCase.Voice], which has no Hub query.
-     * Chat falls back to "instruct"; Code starts from "coder"; Multimodal searches "omni".
+     * Search plan for a category. Null for [UseCase.Voice], which has no Hub query here.
+     * Chat falls back to "instruct"; Code starts from "coder"; Multimodal searches "omni"; Image searches
+     * text-to-image repos.
      */
     internal fun buildQuery(useCase: UseCase, style: ModelStyle?): HfQuery? {
         val term = styleSearchTerm(style)
@@ -81,13 +107,18 @@ object HfModelRecommender {
             )
             UseCase.Vision -> HfQuery(search = term.orEmpty(), pipelineTag = IMAGE_TEXT_PIPELINE)
             UseCase.Multimodal -> HfQuery(search = listOfNotNull("omni", term).joinToString(" "))
+            UseCase.Image -> HfQuery(search = term.orEmpty(), pipelineTag = TEXT_TO_IMAGE_PIPELINE)
         }
     }
 
+    /** Library filters searched for a category. Image also looks for ONNX pipelines. */
+    internal fun searchFilters(useCase: UseCase): List<String> =
+        if (useCase == UseCase.Image) listOf("gguf", "onnx") else listOf("gguf")
+
     /** `GET /api/models` URL with the bracket params repeated through the URL builder. */
-    internal fun buildRequestUrl(query: HfQuery, limit: Int = RESULT_LIMIT): HttpUrl {
+    internal fun buildRequestUrl(query: HfQuery, limit: Int = RESULT_LIMIT, filter: String = "gguf"): HttpUrl {
         val builder = API_URL.toHttpUrl().newBuilder()
-            .addQueryParameter("filter", "gguf")
+            .addQueryParameter("filter", filter)
             .addQueryParameter("sort", "downloads")
             .addQueryParameter("direction", "-1")
             .addQueryParameter("limit", limit.toString())
@@ -133,8 +164,79 @@ object HfModelRecommender {
     }
 
     /**
-     * Candidates that fit [device] (Ideal, Works or Tight), best fit level first, then most downloads.
-     * Skips unknown sizes and anything that does not fit. [styleFilter], when set, must be detected on the repo.
+     * Whether Solus can load [variant] for [useCase]:
+     * - Chat / Code: a text GGUF, LiteRT-LM or MediaPipe task (not a diffusion GGUF).
+     * - Vision / Multimodal: a text GGUF with a matching multimodal projector.
+     * - Image: a stable-diffusion.cpp GGUF from a text-to-image repo, or a complete ONNX diffusion pipeline.
+     */
+    internal fun acceptsVariant(useCase: UseCase, variant: ModelVariant): Boolean = when (useCase) {
+        UseCase.Chat, UseCase.Code -> !variant.isImageDiffusion && variant.format in TEXT_FORMATS
+        UseCase.Vision, UseCase.Multimodal ->
+            !variant.isImageDiffusion && variant.format == ModelFormat.GGUF && variant.projectorFile != null
+        UseCase.Image -> (variant.isImageDiffusion && variant.format == ModelFormat.GGUF) ||
+            (variant.format == ModelFormat.Onnx && variant.name.startsWith(PORTABLE_PIPELINE_PREFIX))
+        UseCase.Voice -> false
+    }
+
+    internal fun acceptedVariants(useCase: UseCase, variants: List<ModelVariant>): List<ModelVariant> =
+        variants.filter { acceptsVariant(useCase, it) }
+
+    /** Required memory of [variant]: its real file size when known, else the parameter estimate. */
+    internal fun requiredGiBFor(variant: ModelVariant, candidate: HfCandidate): Double? {
+        if (variant.totalSizeBytes > 0L) {
+            return variant.totalSizeBytes / BYTES_PER_GIB + ModelFitScorer.FIXED_OVERHEAD_GIB
+        }
+        return candidate.parameters?.let { estimateQ4RequiredGiB(it) }
+    }
+
+    /**
+     * The largest accepted variant that fits [device] (the best quality the phone can run), or null when
+     * none fits or no size is known.
+     */
+    internal fun bestFit(
+        candidate: HfCandidate,
+        acceptedVariants: List<ModelVariant>,
+        device: DeviceProfile
+    ): HfRecommendation? = acceptedVariants.mapNotNull { variant ->
+        val required = requiredGiBFor(variant, candidate) ?: return@mapNotNull null
+        val level = ModelFitScorer.fitLevelFor(required, device)
+        if (level == FitLevel.DoesNotFit || level == FitLevel.Unknown) {
+            null
+        } else {
+            HfRecommendation(
+                candidate = candidate,
+                level = level,
+                requiredGiB = required,
+                variantName = variant.name,
+                variantSizeBytes = variant.totalSizeBytes.takeIf { it > 0L }
+            )
+        }
+    }.maxByOrNull { it.requiredGiB }
+
+    /**
+     * Ranks resolved candidates for [useCase]: only repos with an accepted variant that fits [device],
+     * best fit level first, then most downloads. [styleFilter], when set, must be detected on the repo id.
+     */
+    internal fun rankResolved(
+        candidates: List<HfCandidate>,
+        variantsByRepo: Map<String, List<ModelVariant>>,
+        useCase: UseCase,
+        device: DeviceProfile,
+        styleFilter: ModelStyle?,
+        limit: Int = DISPLAY_LIMIT
+    ): List<HfRecommendation> =
+        candidates.asSequence()
+            .filter { styleFilter == null || styleFilter in it.styles }
+            .mapNotNull { candidate ->
+                bestFit(candidate, acceptedVariants(useCase, variantsByRepo[candidate.repoId].orEmpty()), device)
+            }
+            .sortedWith(compareBy<HfRecommendation>({ it.level.ordinal }, { -it.candidate.downloads }))
+            .take(limit)
+            .toList()
+
+    /**
+     * Candidates that fit [device] (Ideal, Works or Tight) from the parameter estimate only, best fit level
+     * first, then most downloads. Kept for callers without resolved files.
      */
     internal fun rank(
         candidates: List<HfCandidate>,
@@ -159,7 +261,8 @@ object HfModelRecommender {
             .toList()
 
     /**
-     * Fetches and ranks the Hub results for one category and style. Returns an empty list for Voice.
+     * Searches the Hub for [useCase] and [style], resolves the top [RESOLVE_LIMIT] hits to their files, and
+     * returns the ones Solus can load and fit. Voice returns nothing here (see HubModelClient.recommendVoices).
      * Failures come back as [Result.failure] with a short reason; cancellation is rethrown.
      */
     suspend fun recommend(
@@ -170,9 +273,20 @@ object HfModelRecommender {
     ): Result<List<HfRecommendation>> {
         val query = buildQuery(useCase, style) ?: return Result.success(emptyList())
         return try {
-            val body = fetchBody(buildRequestUrl(query), token)
-            val picks = withContext(Dispatchers.IO) {
-                rank(parseCandidates(body), device, style)
+            val candidates = withContext(Dispatchers.Default) {
+                searchFilters(useCase)
+                    .flatMap { filter -> parseCandidates(fetchBody(buildRequestUrl(query, filter = filter), token)) }
+                    .groupBy { it.repoId }
+                    .map { (_, sameRepo) -> sameRepo.maxBy { it.downloads } }
+                    .sortedByDescending { it.downloads }
+            }
+            val top = candidates.take(RESOLVE_LIMIT)
+            val resolved = resolveVariants(top.map { it.repoId }, token)
+            val failures = resolved.values.mapNotNull { it.exceptionOrNull() }
+            if (resolved.isNotEmpty() && failures.size == resolved.size) throw failures.first()
+            val variantsByRepo = resolved.mapNotNull { (repo, result) -> result.getOrNull()?.let { repo to it } }.toMap()
+            val picks = withContext(Dispatchers.Default) {
+                rankResolved(top, variantsByRepo, useCase, device, style)
             }
             Result.success(picks)
         } catch (e: CancellationException) {
@@ -184,17 +298,36 @@ object HfModelRecommender {
         }
     }
 
-    /** Cancellable GET. Cancelling the coroutine cancels the OkHttp call. */
-    private suspend fun fetchBody(url: HttpUrl, token: String): String =
+    /** Resolves repos with at most [RESOLVE_CONCURRENCY] requests in flight. Cancelling the caller cancels them. */
+    private suspend fun resolveVariants(repoIds: List<String>, token: String): Map<String, Result<List<ModelVariant>>> =
+        coroutineScope {
+            val gate = Semaphore(RESOLVE_CONCURRENCY)
+            repoIds.map { repo ->
+                async { repo to gate.withPermit { resolveOne(repo, token) } }
+            }.awaitAll().toMap()
+        }
+
+    /** Variants of one repo, from the session cache when already resolved. */
+    internal suspend fun resolveOne(repoId: String, token: String): Result<List<ModelVariant>> {
+        resolvedCache[repoId]?.let { return Result.success(it) }
+        val variants = HuggingFaceModelResolver.resolveRepository(repoId, token)
+            .map { HuggingFaceModelResolver.groupVariants(it) }
+        variants.onSuccess { resolvedCache[repoId] = it }
+        return variants
+    }
+
+    /**
+     * Cancellable GET. Cancelling the coroutine cancels the OkHttp call. The bearer header is sent only
+     * when a token is given (public Hub endpoints answer without one).
+     */
+    internal suspend fun fetchBody(url: HttpUrl, token: String?): String =
         suspendCancellableCoroutine { continuation ->
-            val httpCall = httpClient.newCall(
-                Request.Builder()
-                    .url(url)
-                    .header("Authorization", "Bearer $token")
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-            )
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .get()
+            if (!token.isNullOrBlank()) request.header("Authorization", "Bearer $token")
+            val httpCall = httpClient.newCall(request.build())
             continuation.invokeOnCancellation { httpCall.cancel() }
             httpCall.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
