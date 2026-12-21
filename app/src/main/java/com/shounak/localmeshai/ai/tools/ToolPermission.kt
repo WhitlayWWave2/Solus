@@ -224,7 +224,7 @@ object LiteRtToolPermission {
      * Stopping a generation calls [ToolPermissionBroker.cancelAll], which completes a waiting request as DENY.
      */
     fun blocking(
-        isMainThread: () -> Boolean = ::isAndroidMainThread,
+        isMainThread: () -> Boolean = { isAndroidMainThread() },
         authorize: suspend (toolName: String, argumentsJson: String) -> PermissionDecision
     ): (String, String) -> PermissionDecision = { toolName, argumentsJson ->
         if (isMainThread()) PermissionDecision.DENY
