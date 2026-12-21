@@ -1138,6 +1138,7 @@ fun SettingsDialog(
                                             Text("Manage tool skills")
                                         }
                                     }
+                                    com.shounak.localmeshai.features.WorkspaceHardwareSection(hazeState = hazeState)
                                     WorkspaceMcpClientSection(hazeState = hazeState)
                                 }
 

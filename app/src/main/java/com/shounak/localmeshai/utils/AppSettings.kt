@@ -71,7 +71,9 @@ data class AppSettingsData(
     // Ask for Allow/Deny in the chat before MCP, JavaScript, web search or image tools run
     val askBeforeSensitiveTools: Boolean = true,
     // Comma separated names of enabled SKILL.md packages (installed under filesDir/skills)
-    val enabledSkillPackages: String = ""
+    val enabledSkillPackages: String = "",
+    // USB serial, USB drive (SAF) and Bluetooth LE tools; every call still shows a permission card
+    val enableHardwareTools: Boolean = false
 )
 
 class AppSettings internal constructor(
@@ -162,6 +164,7 @@ class AppSettings internal constructor(
             } ?: "[]",
             approvedMcpTools = prefs.getStringSet(KEY_APPROVED_MCP_TOOLS, emptySet())?.toSet().orEmpty(),
             askBeforeSensitiveTools = prefs.getBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, true),
+            enableHardwareTools = prefs.getBoolean(KEY_ENABLE_HARDWARE_TOOLS, false),
             enabledSkillPackages = com.shounak.localmeshai.ai.tools.SkillPackageFormat.encodeEnabled(
                 com.shounak.localmeshai.ai.tools.SkillPackageFormat.parseEnabled(prefs.getString(KEY_ENABLED_SKILL_PACKAGES, "") ?: ""))
         )
@@ -250,6 +253,7 @@ class AppSettings internal constructor(
             .putString(KEY_MCP_ENDPOINTS_JSON, updated.mcpEndpointsJson)
             .putStringSet(KEY_APPROVED_MCP_TOOLS, updated.approvedMcpTools.toSet())
             .putBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, updated.askBeforeSensitiveTools)
+            .putBoolean(KEY_ENABLE_HARDWARE_TOOLS, updated.enableHardwareTools)
         if (updated.customTextColorArgb != null) {
             editor.putInt(KEY_CUSTOM_TEXT_COLOR_ARGB, updated.customTextColorArgb)
         } else {
@@ -398,6 +402,7 @@ class AppSettings internal constructor(
         private const val KEY_MCP_ENDPOINTS_JSON = "mcp_endpoints_json"
         private const val KEY_APPROVED_MCP_TOOLS = "approved_mcp_tools"
         private const val KEY_ASK_BEFORE_SENSITIVE_TOOLS = "ask_before_sensitive_tools"
+        private const val KEY_ENABLE_HARDWARE_TOOLS = "enable_hardware_tools"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_TOP_P = 0.90f

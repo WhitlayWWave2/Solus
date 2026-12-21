@@ -63,6 +63,9 @@ internal object LocalTools {
                 JavaScriptTool(context).execute(JSONObject().put("code", code).toString())
             }.forEach { add(BoundedSkillTool(it, isCancelled)) }
         }
+        if (permissionGated && settings.hardwareTools) {
+            HardwareTools.create(context).forEach { add(BoundedSkillTool(it, isCancelled, HardwareTools.TIMEOUT_MILLIS)) }
+        }
         if (settings.mcpEnabled) {
             val perCall = permissionGated && settings.mcpPerCall
             if (perCall || settings.approvedMcpTools.isNotEmpty()) {

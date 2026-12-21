@@ -15,7 +15,9 @@ internal data class ConversationToolSettings(
     /** Comma separated enabled SKILL.md package names; only non-empty while the use_skill toggle is on. */
     val skillPackages: String = "",
     /** MCP tools beyond the approved list are offered, each call guarded by a permission card. */
-    val mcpPerCall: Boolean = false
+    val mcpPerCall: Boolean = false,
+    /** USB/Bluetooth/storage tools are offered; only when permission cards are on, since every call needs one. */
+    val hardwareTools: Boolean = false
 ) {
     fun requiresRefresh(current: ConversationToolSettings): Boolean = this != current
 
@@ -25,7 +27,8 @@ internal data class ConversationToolSettings(
             val mcpPerCall = settings.mcpEnabled && settings.askBeforeSensitiveTools &&
                 runCatching { McpConfigCodec.decode(settings.mcpEndpointsJson).any { it.enabled } }.getOrDefault(false)
             val hasMcp = settings.mcpEnabled && (mcpApproved.isNotEmpty() || mcpPerCall)
-            if (!settings.enableToolCalling && !settings.enableWebSearch && !hasMcp) {
+            val hardware = settings.enableHardwareTools && settings.askBeforeSensitiveTools
+            if (!settings.enableToolCalling && !settings.enableWebSearch && !hasMcp && !hardware) {
                 return ConversationToolSettings(false, false, emptySet(), "[]", false, "[]", emptySet())
             }
             val custom = CustomSkillCodec.decode(settings.customToolSkills).filter { it.id in settings.enabledToolSkills }.sortedBy { it.id }
@@ -40,7 +43,7 @@ internal data class ConversationToolSettings(
                 effective.add("web_search")
             }
             return ConversationToolSettings(
-                enabled = effective.isNotEmpty() || hasMcp,
+                enabled = effective.isNotEmpty() || hasMcp || hardware,
                 documentSearch = "search_documents" in effective,
                 skills = effective,
                 customSkills = if (custom.isEmpty()) "[]" else CustomSkillCodec.encode(custom),
@@ -50,7 +53,8 @@ internal data class ConversationToolSettings(
                 skillPackages = if (SkillPackageTools.USE_SKILL in effective) {
                     SkillPackageFormat.encodeEnabled(SkillPackageFormat.parseEnabled(settings.enabledSkillPackages))
                 } else "",
-                mcpPerCall = mcpPerCall
+                mcpPerCall = mcpPerCall,
+                hardwareTools = hardware
             )
         }
     }

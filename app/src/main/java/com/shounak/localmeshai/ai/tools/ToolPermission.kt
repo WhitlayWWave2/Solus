@@ -1,5 +1,7 @@
 package com.shounak.localmeshai.ai.tools
 
+import com.shounak.localmeshai.ai.hardware.HardwareToolNames
+import com.shounak.localmeshai.ai.hardware.HardwareToolPolicy
 import com.shounak.localmeshai.models.state.McpEndpointConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,7 @@ object ToolPermissionPolicy {
     fun riskOf(toolName: String): ToolRisk = when {
         toolName in askToolNames -> ToolRisk.ASK
         toolName.startsWith("mcp_") -> ToolRisk.ASK
+        toolName in HardwareToolNames.ASK -> ToolRisk.ASK
         else -> ToolRisk.SAFE
     }
 
@@ -46,6 +49,7 @@ object ToolPermissionPolicy {
         toolName == ImageGenerationTool.NAME -> "image generation"
         toolName == "web_search" -> "web search"
         toolName == SkillPackageTools.RUN_SCRIPT -> "skill script"
+        toolName in HardwareToolNames.ALL -> HardwareToolPolicy.title(toolName)
         toolName == McpModelTools.LIST_RESOURCES -> "MCP resource list"
         toolName == McpModelTools.READ_RESOURCE -> "MCP resource read"
         toolName == McpModelTools.GET_PROMPT -> "MCP prompt"
@@ -69,6 +73,7 @@ object ToolPermissionPolicy {
         argumentsJson: String,
         endpointLookup: (String, String) -> McpEndpointConfig?
     ): String {
+        if (toolName in HardwareToolNames.ALL) return HardwareToolPolicy.detail(toolName, argumentsJson)
         if (!toolName.startsWith("mcp_")) return detailOf(toolName)
         val endpoint = endpointLookup(toolName, argumentsJson) ?: return detailOf(toolName)
         val host = hostOf(endpoint.url)
