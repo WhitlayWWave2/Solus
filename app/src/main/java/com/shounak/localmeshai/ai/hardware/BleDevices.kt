@@ -130,7 +130,7 @@ internal class BleDevices(context: Context) {
             val writeType = if (useResponse) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             client.beginOperation()
             val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                gatt.writeCharacteristic(ch, value, writeType) == 0 // BluetoothStatusCodes.SUCCESS
+                gatt.writeCharacteristic(ch, value, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 run { ch.writeType = writeType; ch.value = value; gatt.writeCharacteristic(ch) }
