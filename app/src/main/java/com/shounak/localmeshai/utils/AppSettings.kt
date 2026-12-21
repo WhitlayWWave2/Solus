@@ -73,7 +73,9 @@ data class AppSettingsData(
     // Comma separated names of enabled SKILL.md packages (installed under filesDir/skills)
     val enabledSkillPackages: String = "",
     // USB serial, USB drive (SAF) and Bluetooth LE tools; every call still shows a permission card
-    val enableHardwareTools: Boolean = false
+    val enableHardwareTools: Boolean = false,
+    // Starter profile chosen at first launch: "" = not asked yet, "none" = skipped, otherwise the pack id
+    val starterProfileId: String = ""
 )
 
 class AppSettings internal constructor(
@@ -165,6 +167,7 @@ class AppSettings internal constructor(
             approvedMcpTools = prefs.getStringSet(KEY_APPROVED_MCP_TOOLS, emptySet())?.toSet().orEmpty(),
             askBeforeSensitiveTools = prefs.getBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, true),
             enableHardwareTools = prefs.getBoolean(KEY_ENABLE_HARDWARE_TOOLS, false),
+            starterProfileId = (prefs.getString(KEY_STARTER_PROFILE_ID, "") ?: "").takeIf { it.length <= 32 }.orEmpty(),
             enabledSkillPackages = com.shounak.localmeshai.ai.tools.SkillPackageFormat.encodeEnabled(
                 com.shounak.localmeshai.ai.tools.SkillPackageFormat.parseEnabled(prefs.getString(KEY_ENABLED_SKILL_PACKAGES, "") ?: ""))
         )
@@ -254,6 +257,7 @@ class AppSettings internal constructor(
             .putStringSet(KEY_APPROVED_MCP_TOOLS, updated.approvedMcpTools.toSet())
             .putBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, updated.askBeforeSensitiveTools)
             .putBoolean(KEY_ENABLE_HARDWARE_TOOLS, updated.enableHardwareTools)
+            .putString(KEY_STARTER_PROFILE_ID, updated.starterProfileId.take(32))
         if (updated.customTextColorArgb != null) {
             editor.putInt(KEY_CUSTOM_TEXT_COLOR_ARGB, updated.customTextColorArgb)
         } else {
@@ -403,6 +407,7 @@ class AppSettings internal constructor(
         private const val KEY_APPROVED_MCP_TOOLS = "approved_mcp_tools"
         private const val KEY_ASK_BEFORE_SENSITIVE_TOOLS = "ask_before_sensitive_tools"
         private const val KEY_ENABLE_HARDWARE_TOOLS = "enable_hardware_tools"
+        private const val KEY_STARTER_PROFILE_ID = "starter_profile_id"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_TOP_P = 0.90f

@@ -351,6 +351,14 @@ object SettingsSearchIndex {
             targetSubMenu = SettingsSubMenu.AGENT_TOOLS
         ),
         SearchableSetting(
+            id = "agent_starter_profile",
+            title = "Profile",
+            subtitle = "Switch on a starter set of tools, skills and MCP servers; import or export a profile .json",
+            keywords = "profile starter pack preset developer maker hardware study research creative general import export json onboarding",
+            category = "AGENT > Agent & Tools",
+            targetSubMenu = SettingsSubMenu.AGENT_TOOLS
+        ),
+        SearchableSetting(
             id = "agent_ask_before_tools",
             title = "Ask Before Sensitive Tools",
             subtitle = "Show Allow/Deny buttons in the chat before MCP, JavaScript, web search or image tools run",

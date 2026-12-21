@@ -108,8 +108,14 @@ internal fun ModelAdvisorCard(
     modifier: Modifier = Modifier
 ) {
     // Stored as enum names so the selections survive rememberSaveable.
-    var useCaseName by rememberSaveable { mutableStateOf(UseCase.Chat.name) }
-    var styleName by rememberSaveable { mutableStateOf(ANY_STYLE_NAME) }
+    val initialContext = LocalContext.current
+    // A starter profile may preselect the use case and style; the user can still change them.
+    var useCaseName by rememberSaveable {
+        mutableStateOf(com.shounak.localmeshai.advisor.AdvisorInitialSelection.readUseCase(initialContext) ?: UseCase.Chat.name)
+    }
+    var styleName by rememberSaveable {
+        mutableStateOf(com.shounak.localmeshai.advisor.AdvisorInitialSelection.readStyle(initialContext) ?: ANY_STYLE_NAME)
+    }
     var hubRefresh by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val advisorPrefs = remember(context) { context.getSharedPreferences(ADVISOR_PREFS, android.content.Context.MODE_PRIVATE) }

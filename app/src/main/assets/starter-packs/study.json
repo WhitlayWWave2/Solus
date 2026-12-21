@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "study",
+  "label": "Study & Research",
+  "description": "Research with web search, Wikipedia and your documents, then turn notes into study cards and citations.",
+  "advisor": { "useCase": "Chat", "style": "Reasoning" },
+  "tools": ["web_search", "query_wikipedia", "search_documents", "use_skill"],
+  "skillPackages": ["study-cards", "citations"],
+  "mcpServers": [
+    { "name": "Hugging Face", "url": "https://huggingface.co/mcp", "enabled": false, "needsToken": true }
+  ],
+  "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
+  "systemPrompt": "You are a careful research tutor. Cite your sources, separate facts from guesses and explain step by step."
+}

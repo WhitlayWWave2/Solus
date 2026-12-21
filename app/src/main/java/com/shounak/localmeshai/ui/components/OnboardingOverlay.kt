@@ -44,9 +44,14 @@ import com.shounak.localmeshai.models.StarterModelRecommendation
 import com.shounak.localmeshai.utils.glassEffect
 import dev.chrisbanes.haze.HazeState
 
+/** One starter profile card: the pack id, its name, a one-line description and a short summary of what it turns on. */
+data class StarterProfileOption(val id: String, val label: String, val description: String, val summary: String)
+
 @Composable
 fun OnboardingOverlay(
     isVisible: Boolean,
+    profileOptions: List<StarterProfileOption>? = null,
+    onProfileChosen: ((String?) -> Unit)? = null,
     hazeState: HazeState? = null,
     starterRecommendation: StarterModelRecommendation? = null,
     starterModelState: ModelInfo? = starterRecommendation?.model,
@@ -60,6 +65,19 @@ fun OnboardingOverlay(
 
     val haptic = LocalHapticFeedback.current
     val effectiveHazeState = hazeState ?: remember { HazeState() }
+
+    // First step: pick a starter profile (or skip). The caller hides the overlay once a choice arrives.
+    if (profileOptions != null && onProfileChosen != null) {
+        StarterProfileStep(
+            options = profileOptions,
+            hazeState = effectiveHazeState,
+            onChosen = { id ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onProfileChosen(id)
+            }
+        )
+        return
+    }
 
     SolusDialog(
         onDismissRequest = onGoToModels,
@@ -466,6 +484,120 @@ private fun OnboardingStepCard(
                 color = Color(0xFF94A3B8),
                 lineHeight = 16.sp
             )
+        }
+    }
+}
+
+@Composable
+private fun StarterProfileStep(
+    options: List<StarterProfileOption>,
+    hazeState: HazeState,
+    onChosen: (String?) -> Unit
+) {
+    SolusDialog(
+        onDismissRequest = { onChosen(null) },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .wrapContentHeight()
+                    .clip(RoundedCornerShape(32.dp))
+                    .glassEffect(
+                        hazeState = hazeState,
+                        shape = RoundedCornerShape(32.dp),
+                        tintColor = Color(0xFF0F172A).copy(alpha = 0.92f)
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF38BDF8).copy(alpha = 0.6f),
+                                Color(0xFFA855F7).copy(alpha = 0.4f),
+                                Color(0xFF3B82F6).copy(alpha = 0.2f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(32.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "What will you use Solus for?",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "A profile turns on a matching set of tools, skills and MCP servers. Nothing runs without your permission, and you can change it later in Settings.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    options.forEach { option ->
+                        StarterProfileCard(option = option, onClick = { onChosen(option.id) })
+                    }
+                    TextButton(onClick = { onChosen(null) }) {
+                        Text(text = "Skip for now", fontSize = 13.sp, color = Color(0xFF94A3B8))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StarterProfileCard(option: StarterProfileOption, onClick: () -> Unit) {
+    val accent = Color(0xFF38BDF8)
+    val icon = when (option.id) {
+        "general" -> AppIcons.Chat
+        "developer" -> AppIcons.Code
+        "maker" -> AppIcons.Memory
+        "study" -> AppIcons.MenuBook
+        "creative" -> AppIcons.Palette
+        else -> AppIcons.AutoAwesome
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF1E293B).copy(alpha = 0.6f))
+            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = option.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(text = option.description, fontSize = 12.sp, color = Color(0xFF94A3B8), lineHeight = 16.sp)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(text = option.summary, fontSize = 11.sp, color = Color(0xFF7DD3FC))
         }
     }
 }

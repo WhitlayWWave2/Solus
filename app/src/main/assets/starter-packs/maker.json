@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "maker",
+  "label": "Maker & Hardware",
+  "description": "Talk to Arduino-class boards over USB serial and read Bluetooth LE sensors. Everything stays local.",
+  "advisor": { "useCase": "Code", "style": "Instruct" },
+  "tools": ["list_connected_devices", "usb_serial_open", "usb_serial_write", "usb_serial_read", "usb_serial_close", "ble_scan", "ble_read", "ble_write", "run_javascript", "use_skill"],
+  "skillPackages": ["arduino-serial", "ble-sensors"],
+  "mcpServers": [],
+  "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": true },
+  "systemPrompt": "You are an electronics and embedded assistant. Ask before touching hardware and explain what each command does."
+}
