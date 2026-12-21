@@ -214,3 +214,28 @@ object ToolPermissionBroker {
         return decision
     }
 }
+
+/** Bridges the LiteRT-LM SDK's synchronous tool callback to the suspending [ToolPermissionBroker]. */
+object LiteRtToolPermission {
+    /**
+     * Returns a blocking authorizer for [ToolUseRecorder.recording]. The SDK runs tool callbacks on its own worker
+     * thread; blocking it while the card is shown is fine because the card is driven by the broker's StateFlow.
+     * If the callback is ever on the main thread it fails closed (DENY) instead of freezing the UI.
+     * Stopping a generation calls [ToolPermissionBroker.cancelAll], which completes a waiting request as DENY.
+     */
+    fun blocking(
+        isMainThread: () -> Boolean = ::isAndroidMainThread,
+        authorize: suspend (toolName: String, argumentsJson: String) -> PermissionDecision
+    ): (String, String) -> PermissionDecision = { toolName, argumentsJson ->
+        if (isMainThread()) PermissionDecision.DENY
+        else try {
+            kotlinx.coroutines.runBlocking { authorize(toolName, argumentsJson) }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            PermissionDecision.DENY
+        }
+    }
+
+    private fun isAndroidMainThread(): Boolean =
+        runCatching { android.os.Looper.getMainLooper().thread === Thread.currentThread() }.getOrDefault(false)
+}

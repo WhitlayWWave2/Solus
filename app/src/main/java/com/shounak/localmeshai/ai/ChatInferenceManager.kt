@@ -124,6 +124,17 @@ class ChatInferenceManager(context: Context) {
     @Volatile private var stopRequested = false
     /** Chat whose "always allow" tool choices apply to the generation in flight. */
     @Volatile private var permissionChatId = ""
+    /** Cards for LiteRT's automatic tool calling; runs on the SDK's worker thread (see LiteRtToolPermission). */
+    private val liteRtAuthorizer = com.shounak.localmeshai.ai.tools.LiteRtToolPermission.blocking { toolName, argumentsJson ->
+        com.shounak.localmeshai.ai.tools.ToolPermissionBroker.authorize(
+            chatId = permissionChatId,
+            toolName = toolName,
+            argumentsJson = argumentsJson,
+            askEnabled = AppSettings.getInstance(context).settings.value.askBeforeSensitiveTools,
+            isPreApproved = { com.shounak.localmeshai.ai.tools.McpToolRegistry.isPreApproved(it) },
+            endpointLookup = { tool, args -> com.shounak.localmeshai.ai.tools.McpToolRegistry.endpointForTool(tool, args) }
+        )
+    }
     @Volatile private var activeLiteRtAdapter: LiteRtStreamAdapter? = null
     @Volatile private var lastLiteRtSnapshot: StructuredResponseSnapshot? = null
     @Volatile private var isBeingClosed = false
@@ -1098,7 +1109,7 @@ class ChatInferenceManager(context: Context) {
                 else -> inferencePrompt.length
             }, warmupMs)
         timing?.recordPromptBlocks(toolChars = when {
-            runtime == RuntimeKind.LiteRtLm && liteRtConversationHasTools -> toolsForNewConversation().sumOf { it.getToolDescriptionJsonString().length }
+            runtime == RuntimeKind.LiteRtLm && liteRtConversationHasTools -> toolsForNewConversation(permissionGated = true).sumOf { it.getToolDescriptionJsonString().length }
             runtime == RuntimeKind.LlamaCpp && ggufConversationHasTools -> ggufConversationTools.sumOf { it.getToolDescriptionJsonString().length }
             else -> 0
         })
@@ -2245,8 +2256,8 @@ class ChatInferenceManager(context: Context) {
         liteRtToolRecorder.clear()
         if (!liteRtToolsDisabledForLoad && settings.enabled) {
             try {
-                val providers = toolsForNewConversation().map {
-                    tool(liteRtToolRecorder.recording(it))
+                val providers = toolsForNewConversation(permissionGated = true).map {
+                    tool(liteRtToolRecorder.recording(it, liteRtAuthorizer))
                 }
                 if (providers.isNotEmpty()) {
                     val createStart = TtftLog.now()
