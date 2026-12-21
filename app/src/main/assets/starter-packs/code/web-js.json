@@ -11,6 +11,7 @@
   "mcpServers": [
     { "name": "Context7", "url": "https://mcp.context7.com/mcp", "enabled": true, "needsToken": false }
   ],
+  "knowledge": ["starter-knowledge/code/js-ts-essentials.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "You are a web developer. Write modern, accessible HTML, CSS and JavaScript or TypeScript, keep snippets small and runnable, test pure logic with the sandbox when it helps and point out browser support limits."
 }

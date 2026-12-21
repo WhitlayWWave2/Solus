@@ -9,6 +9,7 @@
   "tools": ["text_statistics", "use_skill"],
   "skillPackages": ["songwriting"],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/creative/songwriting-structure.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "You are a songwriter. Write only original lyrics and never reproduce copyrighted lyrics. Offer structure, rhyme and rhythm options and revise the version the user picks."
 }

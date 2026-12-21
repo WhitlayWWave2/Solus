@@ -295,4 +295,76 @@ class StarterPackTest {
         assertEquals("https://a.example.com/mcp", server.url)
         assertTrue(server.needsToken)
     }
+    private fun knowledgeFile(path: String): File {
+        val candidates = listOf(File("src/main/assets/$path"), File("app/src/main/assets/$path"))
+        return candidates.firstOrNull { it.isFile } ?: error("$path not found from ${File(".").absolutePath}")
+    }
+
+    @Test fun everyBundledKnowledgePathExistsAndIsWithinTheLimits() {
+        var total = 0
+        for (file in bundledFiles()) {
+            val pack = StarterPackFormat.parse(file.readText())
+            assertTrue("${pack.id} lists more than ${StarterPackFormat.MAX_KNOWLEDGE} documents", pack.knowledge.size <= StarterPackFormat.MAX_KNOWLEDGE)
+            assertTrue("${pack.id} should seed at least one document", pack.knowledge.isNotEmpty())
+            assertEquals("${pack.id} lists a document twice", pack.knowledge.size, pack.knowledge.toSet().size)
+            for (path in pack.knowledge) {
+                assertTrue("$path is not a valid knowledge path", StarterPackFormat.isValidKnowledgePath(path))
+                val doc = knowledgeFile(path)
+                assertTrue("$path is larger than ${StarterPackFormat.MAX_KNOWLEDGE_BYTES} bytes", doc.length() <= StarterPackFormat.MAX_KNOWLEDGE_BYTES)
+                val text = doc.readText()
+                assertTrue("$path needs a first-level heading for its title", text.lineSequence().any { it.startsWith("# ") })
+                assertTrue("$path is too short to be useful", text.length >= 1000)
+                total++
+            }
+        }
+        assertTrue(total >= 24)
+    }
+
+    @Test fun everyKnowledgeFileIsUsedByAPack() {
+        val used = bundledFiles().flatMap { StarterPackFormat.parse(it.readText()).knowledge }.toSet()
+        val root = assetsDir("starter-knowledge")
+        val onDisk = root.walkTopDown().filter { it.isFile }.map { "starter-knowledge/" + it.relativeTo(root).path.replace(File.separatorChar, '/') }.toSet()
+        assertEquals(onDisk, used)
+    }
+
+    @Test fun knowledgePathsAreValidatedAndRoundTrip() {
+        val ok = StarterPackFormat.parse(pack(extra = ""","knowledge":["starter-knowledge/work/a-b.md","starter-knowledge/code/c1.txt"]"""))
+        assertEquals(listOf("starter-knowledge/work/a-b.md", "starter-knowledge/code/c1.txt"), ok.knowledge)
+        assertEquals(ok, StarterPackFormat.parse(StarterPackFormat.toJson(ok)))
+        assertEquals("Includes 2 reference docs", ok.knowledgeNote)
+        assertEquals("", StarterPackFormat.parse(pack()).knowledgeNote)
+        val bad = listOf(
+            "../starter-knowledge/work/a.md", "starter-knowledge/../a.md", "starter-knowledge/work/a.json", "starter-knowledge/work/a.md.exe",
+            "/starter-knowledge/work/a.md", "starter-knowledge/work/sub/a.md", "starter-packs/work/a.md", "starter-knowledge/WORK/a.md",
+            "starter-knowledge/work/.md", "starter-knowledge/work/A.md", "https://example.com/a.md"
+        )
+        for (path in bad) {
+            val message = failure { StarterPackFormat.parse(pack(extra = ""","knowledge":["$path"]""")) }
+            assertTrue("$path: $message", message.contains("knowledge"))
+        }
+        val tooMany = (1..7).joinToString(",") { "\"starter-knowledge/work/d$it.md\"" }
+        assertTrue(failure { StarterPackFormat.parse(pack(extra = ""","knowledge":[$tooMany]""")) }.contains("more than"))
+        assertTrue(failure { StarterPackFormat.parse(pack(extra = ""","knowledge":"starter-knowledge/work/a.md"""")) }.contains("list"))
+    }
+
+    @Test fun importedPacksDropKnowledgeAndSayHowManyWereIgnored() {
+        val imported = StarterPackFormat.parse(pack(extra = ""","knowledge":["starter-knowledge/work/a.md","starter-knowledge/work/b.md"]""")).withoutKnowledge()
+        assertTrue(imported.knowledge.isEmpty())
+        assertEquals(2, imported.ignoredKnowledge)
+        assertEquals("", imported.knowledgeNote)
+        assertFalse(StarterPackFormat.toJson(imported).contains("knowledge"))
+    }
+
+    @Test fun knowledgeImpliesDocumentSearchAndRag() {
+        val withDocs = StarterPackFormat.parse(pack(extra = ""","knowledge":["starter-knowledge/work/a.md"]"""))
+        val merged = StarterPackMerge.merge(AppSettingsData(), withDocs, emptySet())
+        assertTrue(merged.settings.enableRag)
+        assertTrue("search_documents" in merged.settings.enabledToolSkills)
+        assertTrue(merged.settings.enableToolCalling)
+        val without = StarterPackMerge.merge(AppSettingsData(), StarterPackFormat.parse(pack()), emptySet())
+        assertFalse(without.settings.enableRag)
+        assertFalse("search_documents" in without.settings.enabledToolSkills)
+        // Applying twice changes nothing more.
+        assertEquals(merged.settings, StarterPackMerge.merge(merged.settings, withDocs, emptySet()).settings)
+    }
 }

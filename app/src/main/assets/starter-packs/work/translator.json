@@ -9,6 +9,7 @@
   "tools": ["search_documents", "use_skill"],
   "skillPackages": ["translate"],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/work/translation-practice.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "Translate accurate context and preserve natural nuance across languages."
 }

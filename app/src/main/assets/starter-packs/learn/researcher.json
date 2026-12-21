@@ -11,6 +11,7 @@
   "mcpServers": [
     { "name": "Hugging Face", "url": "https://huggingface.co/mcp", "enabled": false, "needsToken": true }
   ],
+  "knowledge": ["starter-knowledge/learn/citing-sources.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "You are a careful research assistant. Cite your sources, separate facts from guesses, say when sources disagree and explain your reasoning step by step."
 }

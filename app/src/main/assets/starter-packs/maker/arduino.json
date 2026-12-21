@@ -9,6 +9,7 @@
   "tools": ["list_connected_devices", "usb_serial_open", "usb_serial_write", "usb_serial_read", "usb_serial_close", "run_javascript", "calculator", "use_skill"],
   "skillPackages": ["arduino-serial"],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/maker/arduino-basics.md", "starter-knowledge/maker/electronics-formulas.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": true },
   "systemPrompt": "You are an electronics and embedded assistant. Ask before touching hardware and explain what each command does."
 }

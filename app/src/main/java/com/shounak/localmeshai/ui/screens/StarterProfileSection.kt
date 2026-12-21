@@ -18,6 +18,7 @@ import com.shounak.localmeshai.ai.tools.StarterApplyResult
 import com.shounak.localmeshai.ai.tools.StarterCategories
 import com.shounak.localmeshai.ai.tools.StarterCategory
 import com.shounak.localmeshai.ai.tools.StarterPack
+import com.shounak.localmeshai.ai.tools.KnowledgeResult
 import com.shounak.localmeshai.ai.tools.StarterPackApplier
 import com.shounak.localmeshai.ai.tools.StarterPackException
 import com.shounak.localmeshai.ui.components.GlassActionButton
@@ -49,7 +50,7 @@ internal fun StarterProfileSection(hazeState: HazeState) {
     var failed by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<StarterPack?>(null) }
 
-    fun describe(pack: StarterPack, result: StarterApplyResult): String = buildString {
+    fun describe(pack: StarterPack, result: StarterApplyResult, knowledge: KnowledgeResult? = null): String = buildString {
         append("Applied ${pack.label}.")
         if (result.addedMcpServers.isNotEmpty()) append(" Added MCP servers: ${result.addedMcpServers.joinToString()}.")
         if (result.skippedMcpServers.isNotEmpty()) append(" No room for: ${result.skippedMcpServers.joinToString()}.")
@@ -57,6 +58,8 @@ internal fun StarterProfileSection(hazeState: HazeState) {
         result.selectedPersona?.let { id ->
             append(" Persona: ${defaultPersonas.firstOrNull { it.id == id }?.title ?: id}.")
         }
+        if (knowledge != null && knowledge.total > 0) append(" Reference docs in the knowledge base: ${knowledge.indexed} of ${knowledge.total}.")
+        if (pack.ignoredKnowledge > 0) append(" Reference docs in imported files are ignored.")
         if (pack.unknownTools.isNotEmpty()) append(" Ignored unknown tools: ${pack.unknownTools.joinToString()}.")
         if (pack.mcpServers.any { it.needsToken }) append(" Servers that need a token stay off until you add one.")
     }
@@ -64,7 +67,9 @@ internal fun StarterProfileSection(hazeState: HazeState) {
     fun applyPack(pack: StarterPack) {
         scope.launch {
             val outcome = withContext(Dispatchers.IO) { runCatching { applier.apply(pack) } }
-            outcome.onSuccess { failed = false; message = describe(pack, it) }
+            // Indexing is slow and optional: a failure here never undoes the profile.
+            val knowledge = if (outcome.isSuccess) runCatching { applier.ingestKnowledge(pack) }.getOrNull() else null
+            outcome.onSuccess { failed = false; message = describe(pack, it, knowledge) }
                 .onFailure { failed = true; message = "Could not apply this profile: ${it.message?.take(120) ?: "unknown error"}" }
         }
     }
@@ -138,7 +143,8 @@ internal fun StarterProfileSection(hazeState: HazeState) {
                         Text(activePack.label, Modifier.weight(1f), fontWeight = FontWeight.Bold)
                         Text(activePack.summary, style = MaterialTheme.typography.labelSmall)
                     }
-                    Text(activePack.description, style = MaterialTheme.typography.bodySmall)
+                    Text(listOf(activePack.description, activePack.knowledgeNote).filter { it.isNotEmpty() }.joinToString(". "),
+                        style = MaterialTheme.typography.bodySmall)
                     GlassActionButton(hazeState = hazeState, onClick = { applyPack(activePack) }) {
                         Text(if (activePack.id == currentId) "Re-apply" else "Apply")
                     }

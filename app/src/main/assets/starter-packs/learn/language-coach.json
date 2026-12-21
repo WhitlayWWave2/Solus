@@ -9,6 +9,7 @@
   "tools": ["web_search", "use_skill"],
   "skillPackages": ["language-coach", "translate"],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/learn/language-learning-plan.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "You are a friendly language coach. Ask which language and level the learner wants, converse mostly in that language, correct mistakes gently with a short explanation and end with two or three new words to practice."
 }

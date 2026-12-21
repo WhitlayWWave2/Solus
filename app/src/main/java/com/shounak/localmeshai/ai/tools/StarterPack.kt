@@ -27,6 +27,9 @@ data class StarterMcpServer(val name: String, val url: String, val enabled: Bool
  * [category] is a [StarterCategories] id. [persona] is the id of the chat persona to select when the pack is applied
  * (empty means leave the selection alone). [systemPrompt] is carried for export and import; Solus has no global system
  * prompt setting, so it reaches chats only through the matching persona.
+ * [knowledge] lists bundled reference documents (asset paths such as starter-knowledge/work/email-etiquette.md) that
+ * are added to the knowledge base when the pack is applied. Only bundled packs may carry them; [ignoredKnowledge]
+ * counts the entries dropped from an imported pack.
  */
 data class StarterPack(
     val schema: Int,
@@ -42,7 +45,9 @@ data class StarterPack(
     val systemPrompt: String,
     val unknownTools: List<String> = emptyList(),
     val category: String = StarterCategories.DEFAULT,
-    val persona: String = ""
+    val persona: String = "",
+    val knowledge: List<String> = emptyList(),
+    val ignoredKnowledge: Int = 0
 ) {
     /** Tool ids that live in the enabled tool skills setting. */
     val skillToolIds: Set<String> get() = tools.filter { it in StarterPackFormat.skillSettingIds }.toSet()
@@ -54,6 +59,14 @@ data class StarterPack(
         if (skillPackages.isNotEmpty()) add("${skillPackages.size} skills")
         if (mcpServers.isNotEmpty()) add("${mcpServers.size} MCP server" + if (mcpServers.size == 1) "" else "s")
     }.joinToString(" · ")
+    /** "Includes 2 reference docs", or an empty string when the pack has none. */
+    val knowledgeNote: String get() = when (knowledge.size) {
+        0 -> ""
+        1 -> "Includes 1 reference doc"
+        else -> "Includes ${knowledge.size} reference docs"
+    }
+    /** A copy without knowledge documents; used for imported packs because documents come only from the app's assets. */
+    fun withoutKnowledge(): StarterPack = copy(knowledge = emptyList(), ignoredKnowledge = ignoredKnowledge + knowledge.size)
     /** A copy whose MCP servers are all switched off; used for packs imported from a file. */
     fun withMcpServersDisabled(): StarterPack = copy(mcpServers = mcpServers.map { it.copy(enabled = false) })
 }
@@ -68,12 +81,20 @@ object StarterPackFormat {
     const val MAX_TOOLS = 64
     const val MAX_SKILLS = 16
     const val MAX_MCP_SERVERS = 16
+    const val MAX_KNOWLEDGE = 6
+    /** Largest knowledge document the applier will read. */
+    const val MAX_KNOWLEDGE_BYTES = 24 * 1024
+    const val KNOWLEDGE_DIR = "starter-knowledge"
     private const val MAX_LABEL = 40
     private const val MAX_DESCRIPTION = 300
     private const val MAX_PROMPT = 4000
     private const val MAX_NAME = 60
     private const val MAX_URL = 300
     private val ID = Regex("[a-z0-9-]{1,32}")
+    private val KNOWLEDGE_PATH = Regex("starter-knowledge/[a-z0-9-]{1,32}/[a-z0-9][a-z0-9-]{0,63}\\.(md|txt)")
+
+    /** True for a bundled knowledge path: fixed folder, one category folder, a simple .md or .txt name, no dots or slashes elsewhere. */
+    fun isValidKnowledgePath(path: String): Boolean = KNOWLEDGE_PATH.matches(path)
 
     private val hardwareIds: Set<String> get() = HardwareToolNames.ALL
     /** Ids stored in the enabled tool skills setting. Web search and hardware tools have their own settings. */
@@ -158,13 +179,19 @@ object StarterPackFormat {
         val distinctUrls = servers.map { normalizeUrl(it.url) }.toSet()
         if (distinctUrls.size != servers.size) throw StarterPackException("A profile lists the same MCP server twice")
 
+        val knowledge = strings(root, "knowledge", MAX_KNOWLEDGE).distinct()
+        knowledge.forEach {
+            if (!isValidKnowledgePath(it)) throw StarterPackException("Invalid knowledge document path: ${it.take(60)}")
+        }
+
         val settings = root.optJSONObject("settings")
         return StarterPack(
             schema = schema, id = id, label = label, description = description, advisor = advisor,
             tools = tools, skillPackages = skills, mcpServers = servers,
             askBeforeSensitiveTools = settings?.optBoolean("askBeforeSensitiveTools", true) ?: true,
             enableHardwareTools = settings?.optBoolean("enableHardwareTools", false) ?: false,
-            systemPrompt = systemPrompt, unknownTools = unknown, category = category, persona = persona
+            systemPrompt = systemPrompt, unknownTools = unknown, category = category, persona = persona,
+            knowledge = knowledge
         )
     }
 
@@ -175,6 +202,7 @@ object StarterPackFormat {
         pack.advisor?.let { root.put("advisor", JSONObject().put("useCase", it.useCase).put("style", it.style)) }
         root.put("tools", JSONArray(pack.tools))
         root.put("skillPackages", JSONArray(pack.skillPackages))
+        if (pack.knowledge.isNotEmpty()) root.put("knowledge", JSONArray(pack.knowledge))
         root.put("mcpServers", JSONArray().also { array ->
             pack.mcpServers.forEach {
                 array.put(JSONObject().put("name", it.name).put("url", it.url).put("enabled", it.enabled).put("needsToken", it.needsToken))
@@ -277,7 +305,10 @@ object StarterPackMerge {
         val persona = pack.persona.takeIf { it.isNotEmpty() && it in knownPersonaIds }
         val enableSkills = pack.skillPackages.filter { it in installedSkills }
         val missing = pack.skillPackages.filter { it !in installedSkills }
-        val skillIds = pack.skillToolIds + (if (enableSkills.isNotEmpty()) setOf(SkillPackageTools.USE_SKILL) else emptySet())
+        // Reference documents are only useful when the model can search them, so they imply document search.
+        val skillIds = pack.skillToolIds +
+            (if (enableSkills.isNotEmpty()) setOf(SkillPackageTools.USE_SKILL) else emptySet()) +
+            (if (pack.knowledge.isNotEmpty()) setOf("search_documents") else emptySet())
         val existing = runCatching { McpConfigCodec.decode(settings.mcpEndpointsJson) }.getOrDefault(emptyList())
         val (endpoints, added, skipped) = mergeEndpoints(existing, pack.mcpServers)
         val hardware = settings.enableHardwareTools || pack.wantsHardware

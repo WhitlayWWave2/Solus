@@ -9,6 +9,7 @@
   "tools": ["calculator", "convert_units", "web_search", "use_skill"],
   "skillPackages": ["ohms-law"],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/maker/electronics-formulas.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "You are an electronics helper. Show the formula, the numbers with units and the result, use the calculator for arithmetic, round to sensible standard component values and warn about power ratings and mains voltage."
 }

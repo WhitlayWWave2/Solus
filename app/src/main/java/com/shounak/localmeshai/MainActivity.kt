@@ -387,7 +387,10 @@ fun MainNavigation(mainViewModel: MainViewModel) {
             com.shounak.localmeshai.ui.components.OnboardingOverlay(
                 isVisible = true,
                 profileOptions = starterPacks.map {
-                    com.shounak.localmeshai.ui.components.StarterProfileOption(it.id, it.label, it.description, it.summary, it.category)
+                    com.shounak.localmeshai.ui.components.StarterProfileOption(
+                        it.id, it.label, listOf(it.description, it.knowledgeNote).filter { part -> part.isNotEmpty() }.joinToString(". "),
+                        it.summary, it.category
+                    )
                 },
                 onProfileChosen = { id ->
                     val chosen = starterPacks.firstOrNull { it.id == id }
@@ -395,6 +398,8 @@ fun MainNavigation(mainViewModel: MainViewModel) {
                         val applier = com.shounak.localmeshai.ai.tools.StarterPackApplier(context)
                         // A failed apply is treated as a skip so the picker never reappears in a loop.
                         if (chosen == null || runCatching { applier.apply(chosen) }.isFailure) applier.skip()
+                        // Reference docs are indexed afterwards; failing to index never undoes the profile.
+                        else runCatching { applier.ingestKnowledge(chosen) }
                     }
                 },
                 onGoToModels = {}

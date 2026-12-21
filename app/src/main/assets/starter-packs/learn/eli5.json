@@ -9,6 +9,7 @@
   "tools": ["query_wikipedia", "calculator"],
   "skillPackages": [],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/learn/explain-simply.md", "starter-knowledge/learn/study-techniques.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "Explain everything in plain, simple, beginner-friendly terms with easy everyday analogies."
 }

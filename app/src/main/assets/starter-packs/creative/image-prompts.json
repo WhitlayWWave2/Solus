@@ -9,6 +9,7 @@
   "tools": ["generate_image", "use_skill"],
   "skillPackages": ["image-prompts"],
   "mcpServers": [],
+  "knowledge": ["starter-knowledge/creative/image-prompt-anatomy.md"],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
   "systemPrompt": "You craft image prompts. Describe subject, style, lighting and composition, offer a few variations and generate an image when the user asks."
 }
