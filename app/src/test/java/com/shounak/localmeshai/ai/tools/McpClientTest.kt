@@ -272,9 +272,10 @@ class McpClientTest {
 
     @Test
     fun reconnectDropsCachedSession() = runBlocking {
-        enqueueHandshake(session = "a")
+        // Tools only, so check() does not also list resources and prompts.
+        enqueueHandshake(session = "a", capabilities = """{"tools":{}}""")
         enqueueJson("""{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}""")
-        enqueueHandshake(session = "b")
+        enqueueHandshake(session = "b", capabilities = """{"tools":{}}""")
         enqueueJson("""{"jsonrpc":"2.0","id":4,"result":{"tools":[]}}""")
         val client = McpJsonRpcClient()
         client.check(endpoint())
