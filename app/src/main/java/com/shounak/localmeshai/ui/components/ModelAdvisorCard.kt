@@ -529,7 +529,7 @@ private fun VoiceRow(title: String, detail: String, heavy: Boolean, onTap: () ->
 
 /** Label plus a Liquid Glass trigger that opens a single-select [GlassDropdownMenu]. */
 @Composable
-private fun <T> AdvisorDropdown(
+internal fun <T> AdvisorDropdown(
     label: String,
     options: List<T>,
     selected: T,

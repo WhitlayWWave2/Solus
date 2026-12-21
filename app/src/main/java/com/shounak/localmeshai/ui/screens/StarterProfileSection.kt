@@ -15,11 +15,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shounak.localmeshai.ai.tools.StarterApplyResult
+import com.shounak.localmeshai.ai.tools.StarterCategories
+import com.shounak.localmeshai.ai.tools.StarterCategory
 import com.shounak.localmeshai.ai.tools.StarterPack
 import com.shounak.localmeshai.ai.tools.StarterPackApplier
 import com.shounak.localmeshai.ai.tools.StarterPackException
 import com.shounak.localmeshai.ui.components.GlassActionButton
+import com.shounak.localmeshai.ui.components.AdvisorDropdown
 import com.shounak.localmeshai.ui.components.GlassContentDialog
+import com.shounak.localmeshai.ui.components.defaultPersonas
 import com.shounak.localmeshai.utils.AppSettings
 import com.shounak.localmeshai.utils.glassEffect
 import dev.chrisbanes.haze.HazeState
@@ -50,6 +54,9 @@ internal fun StarterProfileSection(hazeState: HazeState) {
         if (result.addedMcpServers.isNotEmpty()) append(" Added MCP servers: ${result.addedMcpServers.joinToString()}.")
         if (result.skippedMcpServers.isNotEmpty()) append(" No room for: ${result.skippedMcpServers.joinToString()}.")
         if (result.missingSkillPackages.isNotEmpty()) append(" Skills not available: ${result.missingSkillPackages.joinToString()}.")
+        result.selectedPersona?.let { id ->
+            append(" Persona: ${defaultPersonas.firstOrNull { it.id == id }?.title ?: id}.")
+        }
         if (pack.unknownTools.isNotEmpty()) append(" Ignored unknown tools: ${pack.unknownTools.joinToString()}.")
         if (pack.mcpServers.any { it.needsToken }) append(" Servers that need a token stay off until you add one.")
     }
@@ -93,27 +100,47 @@ internal fun StarterProfileSection(hazeState: HazeState) {
         }
     }
 
+    val currentId = com.shounak.localmeshai.ai.tools.StarterPackFormat.resolveLegacyId(settings.starterProfileId)
     val currentLabel = when (settings.starterProfileId) {
         "" -> "Not chosen yet"
         StarterPackApplier.SKIPPED -> "None (skipped)"
-        else -> packs.firstOrNull { it.id == settings.starterProfileId }?.label ?: settings.starterProfileId
+        else -> packs.firstOrNull { it.id == currentId }?.label ?: settings.starterProfileId
     }
+    // Two dropdowns like the model advisor: pick a category, then a profile inside it.
+    var pickedCategoryId by remember { mutableStateOf<String?>(null) }
+    var pickedPackId by remember { mutableStateOf<String?>(null) }
+    val categories = StarterCategories.ALL.filter { category -> packs.any { it.category == category.id } }
+    val activeCategory: StarterCategory? = categories.firstOrNull { it.id == pickedCategoryId }
+        ?: categories.firstOrNull { it.id == packs.firstOrNull { pack -> pack.id == currentId }?.category }
+        ?: categories.firstOrNull()
+    val packsInCategory = packs.filter { it.category == activeCategory?.id }
+    val activePack: StarterPack? = packsInCategory.firstOrNull { it.id == pickedPackId }
+        ?: packsInCategory.firstOrNull { it.id == currentId }
+        ?: packsInCategory.firstOrNull()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Profile", fontWeight = FontWeight.Bold)
-        Text("A profile switches on a set of tools, skill packages and MCP servers. Applying one only adds to what you already have. Current: $currentLabel",
+        Text("A profile switches on a set of tools, skill packages and MCP servers and selects a matching chat persona. Applying one only adds to what you already have. Current: $currentLabel",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        packs.forEach { pack ->
+        if (activeCategory != null && activePack != null) {
+            AdvisorDropdown(
+                label = "Category", options = categories, selected = activeCategory, optionLabel = { it.label },
+                onSelect = { pickedCategoryId = it.id; pickedPackId = null }, hazeState = hazeState
+            )
+            AdvisorDropdown(
+                label = "Profile", options = packsInCategory, selected = activePack, optionLabel = { it.label },
+                onSelect = { pickedPackId = it.id }, hazeState = hazeState
+            )
             Box(Modifier.fillMaxWidth().glassEffect(hazeState, RoundedCornerShape(20.dp),
                 tintColor = MaterialTheme.colorScheme.surfaceContainerHigh, borderAlpha = 0.25f)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(pack.label, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                        Text(pack.summary, style = MaterialTheme.typography.labelSmall)
+                        Text(activePack.label, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        Text(activePack.summary, style = MaterialTheme.typography.labelSmall)
                     }
-                    Text(pack.description, style = MaterialTheme.typography.bodySmall)
-                    GlassActionButton(hazeState = hazeState, onClick = { applyPack(pack) }) {
-                        Text(if (pack.id == settings.starterProfileId) "Re-apply" else "Apply")
+                    Text(activePack.description, style = MaterialTheme.typography.bodySmall)
+                    GlassActionButton(hazeState = hazeState, onClick = { applyPack(activePack) }) {
+                        Text(if (activePack.id == currentId) "Re-apply" else "Apply")
                     }
                 }
             }

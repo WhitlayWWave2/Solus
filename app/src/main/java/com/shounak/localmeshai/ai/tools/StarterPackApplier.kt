@@ -15,18 +15,31 @@ class StarterPackApplier(
     private val settings: AppSettings = AppSettings.getInstance(context),
     private val store: SkillPackageStore = SkillPackageStore.get(context)
 ) {
-    /** The bundled packs in a fixed, friendly order. A file that fails validation is skipped. */
+    /**
+     * The bundled packs, category by category in [StarterCategories.ALL] order and in [ORDER] inside a category. Packs
+     * live in assets/starter-packs/CATEGORY/ID.json; a file that fails validation, or sits in a folder other than its
+     * own category, is skipped.
+     */
     fun bundledPacks(): List<StarterPack> {
-        val names = context.assets.list(PACKS_DIR)?.filter { it.endsWith(".json") }.orEmpty()
-        val packs = names.mapNotNull { name ->
-            runCatching {
-                val text = context.assets.open("$PACKS_DIR/$name").use {
-                    String(SkillPackageFormat.readLimited(it, StarterPackFormat.MAX_BYTES, name), Charsets.UTF_8)
-                }
-                StarterPackFormat.parse(text)
-            }.getOrNull()
+        val packs = ArrayList<StarterPack>()
+        for (category in StarterCategories.ALL) {
+            val dir = "$PACKS_DIR/${category.id}"
+            val names = context.assets.list(dir)?.filter { it.endsWith(".json") }.orEmpty()
+            for (name in names) {
+                val pack = runCatching {
+                    val text = context.assets.open("$dir/$name").use {
+                        String(SkillPackageFormat.readLimited(it, StarterPackFormat.MAX_BYTES, name), Charsets.UTF_8)
+                    }
+                    StarterPackFormat.parse(text)
+                }.getOrNull() ?: continue
+                if (pack.category == category.id) packs += pack
+            }
         }
-        return packs.sortedWith(compareBy<StarterPack>({ ORDER.indexOf(it.id).let { index -> if (index < 0) ORDER.size else index } }, { it.label }))
+        return packs.sortedWith(compareBy<StarterPack>(
+            { StarterCategories.indexOf(it.category) },
+            { ORDER.indexOf(it.id).let { index -> if (index < 0) ORDER.size else index } },
+            { it.label }
+        ))
     }
 
     /** Parses a user supplied profile file. MCP servers from a file always start switched off. */
@@ -47,8 +60,9 @@ class StarterPackApplier(
             val parsed = runCatching { readBundledSkill(name) }.getOrNull() ?: continue
             if (runCatching { store.install(parsed) }.isSuccess) installed += name
         }
+        val personaIds = com.shounak.localmeshai.ui.components.defaultPersonas.map { it.id }.toSet()
         var result: StarterApplyResult? = null
-        settings.updateSettings { current -> StarterPackMerge.merge(current, pack, installed).also { result = it }.settings }
+        settings.updateSettings { current -> StarterPackMerge.merge(current, pack, installed, personaIds).also { result = it }.settings }
         pack.advisor?.let { AdvisorInitialSelection.write(context, it.useCase, it.style) }
         return result ?: error("Profile was not applied")
     }
@@ -87,8 +101,14 @@ class StarterPackApplier(
         const val SKILLS_DIR = "starter-skills"
         /** Stored in settings when the user skips the profile step. */
         const val SKIPPED = "none"
-        private val ORDER = listOf("general", "developer", "maker", "study", "creative")
-
+        private val ORDER = listOf(
+            "general", "proofreader", "translator", "summarizer", "email-writer",
+            "code-auditor", "android-kotlin", "web-js", "python-data", "shell-devops",
+            "eli5", "study-tutor", "researcher", "language-coach",
+            "arduino", "ble-sensors", "electronics-helper",
+            "storyteller", "script-writer", "image-prompts", "songwriter",
+            "cooking", "fitness-planner", "travel-planner"
+        )
         /** True when the first-launch profile step should be offered. */
         fun shouldOffer(settings: com.shounak.localmeshai.utils.AppSettingsData): Boolean = settings.starterProfileId.isEmpty()
     }

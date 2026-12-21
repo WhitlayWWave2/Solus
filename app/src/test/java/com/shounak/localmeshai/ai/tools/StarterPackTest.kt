@@ -2,6 +2,7 @@ package com.shounak.localmeshai.ai.tools
 
 import com.shounak.localmeshai.models.state.McpConfigCodec
 import com.shounak.localmeshai.models.state.McpEndpointConfig
+import com.shounak.localmeshai.ui.components.defaultPersonas
 import com.shounak.localmeshai.utils.AppSettingsData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +18,13 @@ class StarterPackTest {
         return candidates.firstOrNull { it.isDirectory } ?: error("assets/$name not found from ${File(".").absolutePath}")
     }
 
-    private fun bundledFiles() = assetsDir("starter-packs").listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
+    /** Every bundled pack file, found in assets/starter-packs/CATEGORY/ID.json. */
+    private fun bundledFiles(): List<File> = assetsDir("starter-packs").listFiles { f -> f.isDirectory }!!
+        .flatMap { dir -> dir.listFiles { f -> f.name.endsWith(".json") }!!.toList() }.sortedBy { it.name }
+
+    private fun bundledFile(id: String): File = bundledFiles().first { it.nameWithoutExtension == id }
+
+    private fun bundledPack(id: String) = StarterPackFormat.parse(bundledFile(id).readText())
 
     private fun pack(extra: String = "", servers: String = "[]", tools: String = "[\"calculator\"]", skills: String = "[]", settings: String = "{}") =
         """{"schema":1,"id":"test","label":"Test","description":"d","tools":$tools,"skillPackages":$skills,"mcpServers":$servers,"settings":$settings$extra}"""
@@ -25,20 +32,93 @@ class StarterPackTest {
     private fun failure(block: () -> Unit): String = try { block(); fail("expected StarterPackException"); "" }
         catch (e: StarterPackException) { e.message.orEmpty() }
 
+    private val expectedProfiles = mapOf(
+        "work" to setOf("general", "proofreader", "translator", "summarizer", "email-writer"),
+        "code" to setOf("code-auditor", "android-kotlin", "web-js", "python-data", "shell-devops"),
+        "learn" to setOf("eli5", "study-tutor", "researcher", "language-coach"),
+        "maker" to setOf("arduino", "ble-sensors", "electronics-helper"),
+        "creative" to setOf("storyteller", "script-writer", "image-prompts", "songwriter"),
+        "daily" to setOf("cooking", "fitness-planner", "travel-planner")
+    )
+
     @Test fun everyBundledPackParsesWithOnlyKnownToolsAndHttpsServers() {
         val files = bundledFiles()
-        assertEquals(setOf("general", "developer", "maker", "study", "creative"), files.map { it.nameWithoutExtension }.toSet())
+        assertEquals(expectedProfiles.values.flatten().toSet(), files.map { it.nameWithoutExtension }.toSet())
         for (file in files) {
             val pack = StarterPackFormat.parse(file.readText())
             assertEquals(file.nameWithoutExtension, pack.id)
             assertTrue("${pack.id} has unknown tools ${pack.unknownTools}", pack.unknownTools.isEmpty())
             assertNotNull("${pack.id} needs an advisor", pack.advisor)
             assertTrue(pack.tools.isNotEmpty())
+            assertTrue("${pack.id} lists more than 2 skills", pack.skillPackages.size <= 2)
+            assertTrue("${pack.id} needs use_skill for its skills", pack.skillPackages.isEmpty() || "use_skill" in pack.tools)
+            assertTrue("${pack.id} needs a system prompt", pack.systemPrompt.isNotBlank())
             pack.mcpServers.forEach { assertTrue(it.url.startsWith("https://")) }
             pack.mcpServers.filter { it.needsToken }.forEach { assertFalse("${it.name} needs a token so it must start off", it.enabled) }
             // The export format round-trips.
             assertEquals(pack, StarterPackFormat.parse(StarterPackFormat.toJson(pack)))
         }
+    }
+
+    @Test fun everyPackHasAValidCategoryMatchingItsFolderAndNoIdIsDuplicated() {
+        val files = bundledFiles()
+        val ids = files.map { it.nameWithoutExtension }
+        assertEquals("duplicate profile ids across categories", ids.size, ids.toSet().size)
+        for (file in files) {
+            val raw = org.json.JSONObject(file.readText())
+            assertTrue("${file.name} must name its category", raw.has("category"))
+            val pack = StarterPackFormat.parse(file.readText())
+            assertTrue("${pack.id}: unknown category ${pack.category}", StarterCategories.isValid(pack.category))
+            assertEquals("${pack.id} is in the wrong folder", file.parentFile!!.name, pack.category)
+        }
+        assertEquals(expectedProfiles.keys, StarterCategories.ALL.map { it.id }.toSet())
+        for ((category, profiles) in expectedProfiles) {
+            assertEquals(category, profiles, files.filter { it.parentFile!!.name == category }.map { it.nameWithoutExtension }.toSet())
+        }
+    }
+
+    @Test fun everyPackPersonaExistsInTheCategoryAndMatchesItsPrompt() {
+        val personas = defaultPersonas.associateBy { it.id }
+        assertEquals("duplicate persona ids", defaultPersonas.size, personas.size)
+        // These five ids were stored by earlier versions, so their prompts stay as they were.
+        val original = setOf("default", "coder", "eli5", "proofreader", "translator")
+        assertTrue(personas.keys.containsAll(original))
+        defaultPersonas.forEach { assertTrue("${it.id}: bad category", StarterCategories.isValid(it.category)) }
+        val usedPersonas = HashSet<String>()
+        for (file in bundledFiles()) {
+            val pack = StarterPackFormat.parse(file.readText())
+            val persona = personas[pack.persona]
+            assertNotNull("${pack.id} names a persona that does not exist: ${pack.persona}", persona)
+            assertEquals("${pack.id} persona is in another category", pack.category, persona!!.category)
+            assertEquals("${pack.id} persona title", pack.label, persona.title)
+            if (persona.id !in original) assertEquals("${pack.id} persona prompt", pack.systemPrompt, persona.systemPrompt)
+            assertTrue("persona ${persona.id} is used by two packs", usedPersonas.add(persona.id))
+        }
+        assertEquals("every persona belongs to a profile", personas.keys, usedPersonas)
+    }
+
+    @Test fun packsWithoutACategoryImportAsWorkAndBadCategoriesAreRejected() {
+        assertEquals("work", StarterPackFormat.parse(pack()).category)
+        assertEquals("", StarterPackFormat.parse(pack()).persona)
+        assertEquals("code", StarterPackFormat.parse(pack(extra = ""","category":"code","persona":"coder"""")).category)
+        failure { StarterPackFormat.parse(pack(extra = ""","category":"nope"""")) }
+        failure { StarterPackFormat.parse(pack(extra = ""","persona":"Bad Persona"""")) }
+        val back = StarterPackFormat.parse(StarterPackFormat.toJson(StarterPackFormat.parse(pack(extra = ""","category":"daily","persona":"cooking""""))))
+        assertEquals("daily", back.category)
+        assertEquals("cooking", back.persona)
+    }
+
+    @Test fun applyingAPackSelectsItsPersonaOnlyWhenKnown() {
+        val known = defaultPersonas.map { it.id }.toSet()
+        val arduino = bundledPack("arduino")
+        val result = StarterPackMerge.merge(AppSettingsData(), arduino, emptySet(), known)
+        assertEquals("arduino", result.settings.selectedPersonaId)
+        assertEquals("arduino", result.selectedPersona)
+        val unknown = StarterPackMerge.merge(AppSettingsData(selectedPersonaId = "coder"), arduino, emptySet(), emptySet())
+        assertEquals("coder", unknown.settings.selectedPersonaId)
+        assertEquals(null, unknown.selectedPersona)
+        val noPersona = StarterPackMerge.merge(AppSettingsData(selectedPersonaId = "eli5"), StarterPackFormat.parse(pack()), emptySet(), known)
+        assertEquals("eli5", noPersona.settings.selectedPersonaId)
     }
 
     @Test fun bundledMcpServersMatchTheDesign() {
@@ -62,6 +142,15 @@ class StarterPackTest {
             val parsed = SkillPackageFormat.build(raw)
             assertEquals(name, parsed.info.name)
             assertTrue(parsed.files.size == raw.size)
+        }
+    }
+
+    @Test fun legacyProfileIdsMapToTheirReplacements() {
+        assertEquals("code-auditor", StarterPackFormat.resolveLegacyId("developer"))
+        assertEquals("general", StarterPackFormat.resolveLegacyId("general"))
+        assertEquals("none", StarterPackFormat.resolveLegacyId("none"))
+        for (id in listOf("developer", "maker", "study", "creative")) {
+            assertNotNull(bundledFiles().firstOrNull { it.nameWithoutExtension == StarterPackFormat.resolveLegacyId(id) })
         }
     }
 
@@ -95,7 +184,7 @@ class StarterPackTest {
         assertTrue(merged.enableWebSearch)
     }
 
-    private val developer get() = StarterPackFormat.parse(bundledFiles().first { it.name == "developer.json" }.readText())
+    private val developer get() = bundledPack("code-auditor")
 
     @Test fun applyingTwiceDoesNotDuplicateEndpointsOrSkills() {
         val installed = setOf("code-review", "explain-error")
@@ -108,7 +197,7 @@ class StarterPackTest {
         assertEquals(3, endpoints.size)
         assertEquals(3, endpoints.map { it.id }.toSet().size)
         assertEquals("code-review,explain-error", second.settings.enabledSkillPackages)
-        assertEquals("developer", second.settings.starterProfileId)
+        assertEquals("code-auditor", second.settings.starterProfileId)
     }
 
     @Test fun mergeOnlyAddsAndKeepsUserData() {
@@ -149,7 +238,7 @@ class StarterPackTest {
     }
 
     @Test fun onlyDisabledServersDoNotSwitchMcpOn() {
-        val study = StarterPackFormat.parse(bundledFiles().first { it.name == "study.json" }.readText())
+        val study = bundledPack("researcher")
         val result = StarterPackMerge.merge(AppSettingsData(), study, emptySet())
         assertFalse(result.settings.mcpEnabled)
         assertEquals(1, McpConfigCodec.decode(result.settings.mcpEndpointsJson).size)
@@ -165,11 +254,11 @@ class StarterPackTest {
         val unsafePack = StarterPackFormat.parse(pack(settings = """{"askBeforeSensitiveTools":false,"enableHardwareTools":false}"""))
         val kept = StarterPackMerge.merge(AppSettingsData(askBeforeSensitiveTools = true), unsafePack, emptySet()).settings
         assertTrue(kept.askBeforeSensitiveTools)
-        val maker = StarterPackFormat.parse(bundledFiles().first { it.name == "maker.json" }.readText())
+        val maker = bundledPack("arduino")
         val hardware = StarterPackMerge.merge(AppSettingsData(askBeforeSensitiveTools = false), maker, emptySet()).settings
         assertTrue(hardware.enableHardwareTools && hardware.askBeforeSensitiveTools)
         assertFalse(hardware.enabledToolSkills.any { it.startsWith("usb_") || it.startsWith("ble_") })
-        val general = StarterPackFormat.parse(bundledFiles().first { it.name == "general.json" }.readText())
+        val general = bundledPack("general")
         assertFalse(StarterPackMerge.merge(AppSettingsData(), general, emptySet()).settings.enableHardwareTools)
     }
 

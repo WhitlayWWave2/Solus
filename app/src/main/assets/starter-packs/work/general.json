@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "id": "general",
-  "label": "General",
+  "category": "work",
+  "label": "🤖 General",
+  "persona": "default",
   "description": "Everyday chat with a calculator, date, web search, document search and quick summaries or translations.",
   "advisor": { "useCase": "Chat", "style": "Instruct" },
   "tools": ["calculator", "get_current_datetime", "web_search", "search_documents", "use_skill"],

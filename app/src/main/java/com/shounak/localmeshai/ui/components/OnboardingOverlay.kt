@@ -44,8 +44,17 @@ import com.shounak.localmeshai.models.StarterModelRecommendation
 import com.shounak.localmeshai.utils.glassEffect
 import dev.chrisbanes.haze.HazeState
 
-/** One starter profile card: the pack id, its name, a one-line description and a short summary of what it turns on. */
-data class StarterProfileOption(val id: String, val label: String, val description: String, val summary: String)
+/**
+ * One starter profile card: the pack id, its name, a one-line description and a short summary of what it turns on.
+ * [category] is a StarterCategories id; the profile step shows category cards first, then these.
+ */
+data class StarterProfileOption(
+    val id: String,
+    val label: String,
+    val description: String,
+    val summary: String,
+    val category: String = com.shounak.localmeshai.ai.tools.StarterCategories.DEFAULT
+)
 
 @Composable
 fun OnboardingOverlay(
@@ -494,8 +503,12 @@ private fun StarterProfileStep(
     hazeState: HazeState,
     onChosen: (String?) -> Unit
 ) {
+    // Step one picks a category, step two a profile inside it. Back returns to step one; Skip leaves the whole step.
+    var categoryId by remember { mutableStateOf<String?>(null) }
+    val categories = com.shounak.localmeshai.ai.tools.StarterCategories.ALL.filter { category -> options.any { it.category == category.id } }
+    val category = categoryId?.let { id -> categories.firstOrNull { it.id == id } }
     SolusDialog(
-        onDismissRequest = { onChosen(null) },
+        onDismissRequest = { if (category != null) categoryId = null else onChosen(null) },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
@@ -536,21 +549,46 @@ private fun StarterProfileStep(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "What will you use Solus for?",
+                        text = if (category == null) "What will you use Solus for?" else category.label,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "A profile turns on a matching set of tools, skills and MCP servers. Nothing runs without your permission, and you can change it later in Settings.",
+                        text = if (category == null) {
+                            "Pick an area first. A profile then turns on a matching set of tools, skills, MCP servers and a chat persona. Nothing runs without your permission, and you can change it later in Settings."
+                        } else {
+                            "Choose a profile. It only adds to what you already have."
+                        },
                         fontSize = 12.sp,
                         color = Color(0xFF94A3B8),
                         lineHeight = 16.sp,
                         textAlign = TextAlign.Center
                     )
-                    options.forEach { option ->
-                        StarterProfileCard(option = option, onClick = { onChosen(option.id) })
+                    if (category == null) {
+                        categories.forEach { item ->
+                            StarterChoiceCard(
+                                title = item.label,
+                                description = item.description,
+                                footer = options.count { it.category == item.id }.let { "$it profiles" },
+                                onClick = { categoryId = item.id }
+                            )
+                        }
+                    } else {
+                        options.filter { it.category == category.id }.forEach { option ->
+                            StarterChoiceCard(
+                                title = option.label,
+                                description = option.description,
+                                footer = option.summary,
+                                onClick = { onChosen(option.id) }
+                            )
+                        }
+                        TextButton(onClick = { categoryId = null }) {
+                            Icon(imageVector = AppIcons.ArrowBack, contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = "Back", fontSize = 13.sp, color = Color(0xFF7DD3FC))
+                        }
                     }
                     TextButton(onClick = { onChosen(null) }) {
                         Text(text = "Skip for now", fontSize = 13.sp, color = Color(0xFF94A3B8))
@@ -561,43 +599,23 @@ private fun StarterProfileStep(
     }
 }
 
+/** A tappable card with a title that starts with an emoji, a description and a small footer line. */
 @Composable
-private fun StarterProfileCard(option: StarterProfileOption, onClick: () -> Unit) {
+private fun StarterChoiceCard(title: String, description: String, footer: String, onClick: () -> Unit) {
     val accent = Color(0xFF38BDF8)
-    val icon = when (option.id) {
-        "general" -> AppIcons.Chat
-        "developer" -> AppIcons.Code
-        "maker" -> AppIcons.Memory
-        "study" -> AppIcons.MenuBook
-        "creative" -> AppIcons.Palette
-        else -> AppIcons.AutoAwesome
-    }
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0xFF1E293B).copy(alpha = 0.6f))
             .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(14.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = option.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(text = option.description, fontSize = 12.sp, color = Color(0xFF94A3B8), lineHeight = 16.sp)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = option.summary, fontSize = 11.sp, color = Color(0xFF7DD3FC))
-        }
+        Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(text = description, fontSize = 12.sp, color = Color(0xFF94A3B8), lineHeight = 16.sp)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(text = footer, fontSize = 11.sp, color = Color(0xFF7DD3FC))
     }
 }

@@ -24,7 +24,9 @@ data class StarterMcpServer(val name: String, val url: String, val enabled: Bool
 /**
  * A starter profile: tools, skill packages and MCP servers that are switched on together. [tools] holds only ids this
  * build knows; ids it does not know are kept in [unknownTools] so they can be reported and are never applied.
- * [systemPrompt] is carried for export and import, but Solus has no global system prompt setting, so it is not applied.
+ * [category] is a [StarterCategories] id. [persona] is the id of the chat persona to select when the pack is applied
+ * (empty means leave the selection alone). [systemPrompt] is carried for export and import; Solus has no global system
+ * prompt setting, so it reaches chats only through the matching persona.
  */
 data class StarterPack(
     val schema: Int,
@@ -38,7 +40,9 @@ data class StarterPack(
     val askBeforeSensitiveTools: Boolean,
     val enableHardwareTools: Boolean,
     val systemPrompt: String,
-    val unknownTools: List<String> = emptyList()
+    val unknownTools: List<String> = emptyList(),
+    val category: String = StarterCategories.DEFAULT,
+    val persona: String = ""
 ) {
     /** Tool ids that live in the enabled tool skills setting. */
     val skillToolIds: Set<String> get() = tools.filter { it in StarterPackFormat.skillSettingIds }.toSet()
@@ -79,6 +83,12 @@ object StarterPackFormat {
     /** Every tool id a pack may list. */
     val knownToolIds: Set<String> by lazy { skillSettingIds + "web_search" + hardwareIds }
 
+    /** Profile ids stored by the first version of the profile step, mapped to the closest profile that replaced them. */
+    private val LEGACY_IDS = mapOf("developer" to "code-auditor", "maker" to "arduino", "study" to "researcher", "creative" to "storyteller")
+
+    /** The current id for a stored profile id; ids that were never renamed come back unchanged. */
+    fun resolveLegacyId(id: String): String = LEGACY_IDS[id] ?: id
+
     /** Returns the URL when it is a plain https URL with a host and no credentials; throws otherwise. */
     fun validateHttpsUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
@@ -112,6 +122,11 @@ object StarterPackFormat {
         if (label.isEmpty() || label.length > MAX_LABEL) throw StarterPackException("The profile label must have 1 to $MAX_LABEL characters")
         val description = optString(root, "description").trim()
         if (description.length > MAX_DESCRIPTION) throw StarterPackException("The profile description is too long")
+        // A missing category is "work" so profiles exported before categories existed still import.
+        val category = optString(root, "category").trim().ifEmpty { StarterCategories.DEFAULT }
+        if (!StarterCategories.isValid(category)) throw StarterPackException("Unknown profile category: ${category.take(30)}")
+        val persona = optString(root, "persona").trim()
+        if (persona.isNotEmpty() && !ID.matches(persona)) throw StarterPackException("The persona id must use only a-z, 0-9 and - (1 to 32 characters)")
         val systemPrompt = optString(root, "systemPrompt")
         if (systemPrompt.length > MAX_PROMPT) throw StarterPackException("The system prompt is too long")
 
@@ -149,13 +164,14 @@ object StarterPackFormat {
             tools = tools, skillPackages = skills, mcpServers = servers,
             askBeforeSensitiveTools = settings?.optBoolean("askBeforeSensitiveTools", true) ?: true,
             enableHardwareTools = settings?.optBoolean("enableHardwareTools", false) ?: false,
-            systemPrompt = systemPrompt, unknownTools = unknown
+            systemPrompt = systemPrompt, unknownTools = unknown, category = category, persona = persona
         )
     }
 
     fun toJson(pack: StarterPack): String {
         val root = JSONObject()
-            .put("schema", SCHEMA).put("id", pack.id).put("label", pack.label).put("description", pack.description)
+            .put("schema", SCHEMA).put("id", pack.id).put("category", pack.category).put("label", pack.label).put("description", pack.description)
+        if (pack.persona.isNotEmpty()) root.put("persona", pack.persona)
         pack.advisor?.let { root.put("advisor", JSONObject().put("useCase", it.useCase).put("style", it.style)) }
         root.put("tools", JSONArray(pack.tools))
         root.put("skillPackages", JSONArray(pack.skillPackages))
@@ -224,7 +240,9 @@ data class StarterApplyResult(
     val addedMcpServers: List<String>,
     val skippedMcpServers: List<String>,
     val enabledSkillPackages: List<String>,
-    val missingSkillPackages: List<String>
+    val missingSkillPackages: List<String>,
+    /** The persona id the pack selected, or null when the pack names none or this build does not know it. */
+    val selectedPersona: String? = null
 )
 
 /**
@@ -255,7 +273,8 @@ object StarterPackMerge {
      * [installedSkills] are the package names that are installed now (bundled ones just installed plus any the user had).
      * Pack skills that are not installed are reported in [StarterApplyResult.missingSkillPackages] and not enabled.
      */
-    fun merge(settings: AppSettingsData, pack: StarterPack, installedSkills: Set<String>): StarterApplyResult {
+    fun merge(settings: AppSettingsData, pack: StarterPack, installedSkills: Set<String>, knownPersonaIds: Set<String> = emptySet()): StarterApplyResult {
+        val persona = pack.persona.takeIf { it.isNotEmpty() && it in knownPersonaIds }
         val enableSkills = pack.skillPackages.filter { it in installedSkills }
         val missing = pack.skillPackages.filter { it !in installedSkills }
         val skillIds = pack.skillToolIds + (if (enableSkills.isNotEmpty()) setOf(SkillPackageTools.USE_SKILL) else emptySet())
@@ -273,8 +292,9 @@ object StarterPackMerge {
             enabledSkillPackages = SkillPackageFormat.encodeEnabled(SkillPackageFormat.parseEnabled(settings.enabledSkillPackages) + enableSkills),
             mcpEndpointsJson = if (added.isEmpty()) settings.mcpEndpointsJson else McpConfigCodec.encode(endpoints),
             mcpEnabled = settings.mcpEnabled || pack.mcpServers.any { it.name in added && it.enabled && !it.needsToken },
-            starterProfileId = pack.id
+            starterProfileId = pack.id,
+            selectedPersonaId = persona ?: settings.selectedPersonaId
         )
-        return StarterApplyResult(updated, added, skipped, enableSkills, missing)
+        return StarterApplyResult(updated, added, skipped, enableSkills, missing, persona)
     }
 }

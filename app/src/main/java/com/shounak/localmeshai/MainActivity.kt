@@ -387,7 +387,7 @@ fun MainNavigation(mainViewModel: MainViewModel) {
             com.shounak.localmeshai.ui.components.OnboardingOverlay(
                 isVisible = true,
                 profileOptions = starterPacks.map {
-                    com.shounak.localmeshai.ui.components.StarterProfileOption(it.id, it.label, it.description, it.summary)
+                    com.shounak.localmeshai.ui.components.StarterProfileOption(it.id, it.label, it.description, it.summary, it.category)
                 },
                 onProfileChosen = { id ->
                     val chosen = starterPacks.firstOrNull { it.id == id }

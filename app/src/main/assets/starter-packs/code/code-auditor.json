@@ -1,7 +1,9 @@
 {
   "schema": 1,
-  "id": "developer",
-  "label": "Developer",
+  "id": "code-auditor",
+  "category": "code",
+  "label": "💻 Code Auditor",
+  "persona": "coder",
   "description": "Write and review code, run quick JavaScript checks and look up up-to-date documentation.",
   "advisor": { "useCase": "Code", "style": "Coder" },
   "tools": ["run_javascript", "web_search", "search_documents", "use_skill", "calculator"],
@@ -12,5 +14,5 @@
     { "name": "GitHub", "url": "https://api.githubcopilot.com/mcp/", "enabled": false, "needsToken": true }
   ],
   "settings": { "askBeforeSensitiveTools": true, "enableHardwareTools": false },
-  "systemPrompt": "You are a programming assistant. Use the tools when they help and explain each step."
+  "systemPrompt": "You are an expert software engineer and code auditor. Provide high-quality, concise, production-ready code, use the tools when they help and explain each step."
 }
