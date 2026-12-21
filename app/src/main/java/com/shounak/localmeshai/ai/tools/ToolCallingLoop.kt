@@ -47,7 +47,9 @@ object ToolCallingLoop {
                     val arguments = function.get("arguments").let { if (it is String) it else it.toString() }
                     val tool = registry[name]
                     val decision = if (tool == null) PermissionDecision.ALLOW_ONCE else {
-                        onStateChange(ToolTurnState.AwaitingPermission(round = round, toolName = name))
+                        if (ToolPermissionPolicy.riskOf(name) == ToolRisk.ASK) {
+                            onStateChange(ToolTurnState.AwaitingPermission(round = round, toolName = name))
+                        }
                         authorize(name, arguments).also { checkActive() }
                     }
                     onToolStart()
