@@ -1,11 +1,13 @@
 package com.shounak.localmeshai.ai.tools
 
+import com.shounak.localmeshai.models.state.McpEndpointConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.net.URI
 import java.util.UUID
 
 /** How much trust a tool call needs before it runs. */
@@ -44,8 +46,53 @@ object ToolPermissionPolicy {
         toolName == ImageGenerationTool.NAME -> "image generation"
         toolName == "web_search" -> "web search"
         toolName == SkillPackageTools.RUN_SCRIPT -> "skill script"
+        toolName == McpModelTools.LIST_RESOURCES -> "MCP resource list"
+        toolName == McpModelTools.READ_RESOURCE -> "MCP resource read"
+        toolName == McpModelTools.GET_PROMPT -> "MCP prompt"
         toolName.startsWith("mcp_") -> "MCP tool $toolName"
         else -> toolName
+    }
+
+    /** `host` or `host:port` of an MCP endpoint URL, never user info or path. Empty when it cannot be parsed. */
+    fun hostOf(url: String): String = runCatching {
+        val uri = URI(url.trim())
+        val host = uri.host.orEmpty()
+        if (host.isEmpty()) "" else if (uri.port != -1) "$host:${uri.port}" else host
+    }.getOrDefault("")
+
+    /**
+     * Wording for the card body. [endpointLookup] maps (tool name, arguments) to the MCP endpoint involved so the card
+     * can name the server; it stays a lambda so this object has no dependency on the registry or Android.
+     */
+    fun detailOf(
+        toolName: String,
+        argumentsJson: String,
+        endpointLookup: (String, String) -> McpEndpointConfig?
+    ): String {
+        if (!toolName.startsWith("mcp_")) return detailOf(toolName)
+        val endpoint = endpointLookup(toolName, argumentsJson) ?: return detailOf(toolName)
+        val host = hostOf(endpoint.url)
+        val where = "MCP server \"${endpoint.name}\"" + if (host.isNotEmpty()) " ($host)" else ""
+        return when (toolName) {
+            McpModelTools.LIST_RESOURCES -> "Asks $where over the network which resources and prompts it offers."
+            McpModelTools.READ_RESOURCE -> "Reads a resource from $where over the network."
+            McpModelTools.GET_PROMPT -> "Fetches a prompt from $where over the network."
+            else -> "Calls a tool on $where over the network."
+        }
+    }
+
+    /**
+     * Key for "Always in this chat". MCP calls are scoped to the server so allowing `mcp_read_resource` on one
+     * server does not allow it on another.
+     */
+    fun rememberKey(
+        toolName: String,
+        argumentsJson: String,
+        endpointLookup: (String, String) -> McpEndpointConfig?
+    ): String {
+        if (!toolName.startsWith("mcp_")) return toolName
+        val endpoint = endpointLookup(toolName, argumentsJson) ?: return toolName
+        return "$toolName@${endpoint.id}"
     }
 
     fun detailOf(toolName: String): String = when {
@@ -137,21 +184,26 @@ object ToolPermissionBroker {
         chatId: String,
         toolName: String,
         argumentsJson: String,
-        askEnabled: Boolean
+        askEnabled: Boolean,
+        /** Tools the user listed as "always allowed" in settings (MCP approved tools) skip the card. */
+        isPreApproved: (String) -> Boolean = { false },
+        endpointLookup: (String, String) -> McpEndpointConfig? = { _, _ -> null }
     ): PermissionDecision {
         if (!askEnabled || ToolPermissionPolicy.riskOf(toolName) == ToolRisk.SAFE) return PermissionDecision.ALLOW_ONCE
-        if (isAlwaysAllowed(chatId, toolName)) return PermissionDecision.ALLOW_ONCE
+        if (isPreApproved(toolName)) return PermissionDecision.ALLOW_ONCE
+        val rememberKey = ToolPermissionPolicy.rememberKey(toolName, argumentsJson, endpointLookup)
+        if (isAlwaysAllowed(chatId, rememberKey)) return PermissionDecision.ALLOW_ONCE
         val decision = request(
             ToolPermissionRequest(
                 id = UUID.randomUUID().toString(),
                 toolName = toolName,
                 title = ToolPermissionPolicy.titleOf(toolName),
                 argumentsPreview = ToolPermissionPolicy.preview(argumentsJson),
-                detail = ToolPermissionPolicy.detailOf(toolName)
+                detail = ToolPermissionPolicy.detailOf(toolName, argumentsJson, endpointLookup)
             )
         )
         if (decision == PermissionDecision.ALLOW_ALWAYS_THIS_CHAT) {
-            rememberAlways(chatId, toolName)
+            rememberAlways(chatId, rememberKey)
             return PermissionDecision.ALLOW_ONCE
         }
         return decision

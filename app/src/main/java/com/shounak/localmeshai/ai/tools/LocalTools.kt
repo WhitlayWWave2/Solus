@@ -10,13 +10,18 @@ import org.json.JSONObject
 
 /** Snapshot tool availability at conversation creation, shared by text and vision. */
 internal object LocalTools {
+    /** The first MCP call of a session also performs the initialize handshake. */
+    private const val MCP_TIMEOUT_MILLIS = 25_000L
+
     fun conversationConfig(base: com.google.ai.edge.litertlm.ConversationConfig?,
         tools: List<com.google.ai.edge.litertlm.ToolProvider>) = (base ?: com.google.ai.edge.litertlm.ConversationConfig()).copy(
         tools = tools, automaticToolCalling = true
     )
 
     fun forConversation(context: Context, settings: ConversationToolSettings = ConversationToolSettings.from(AppSettings.getInstance(context).settings.value),
-        documentIds: () -> Set<String> = { emptySet() }, isCancelled: () -> Boolean): List<ChatTool> = buildList {
+        documentIds: () -> Set<String> = { emptySet() },
+        /** True only on paths where [ToolCallingLoop] shows permission cards; unapproved MCP tools and MCP resources are exposed only there. */
+        permissionGated: Boolean = false, isCancelled: () -> Boolean): List<ChatTool> = buildList {
         if ("calculator" in settings.skills) add(CalculatorTool())
         if ("get_current_datetime" in settings.skills) add(CurrentDateTimeTool())
         if (JavaScriptTool.NAME in settings.skills) add(BoundedSkillTool(JavaScriptTool(context), isCancelled))
@@ -58,9 +63,17 @@ internal object LocalTools {
                 JavaScriptTool(context).execute(JSONObject().put("code", code).toString())
             }.forEach { add(BoundedSkillTool(it, isCancelled)) }
         }
-        if (settings.mcpEnabled && settings.approvedMcpTools.isNotEmpty()) {
-            McpToolRegistry.approvedToolsForConversation(context, settings.approvedMcpTools).forEach { tool ->
-                add(BoundedSkillTool(tool, isCancelled))
+        if (settings.mcpEnabled) {
+            val perCall = permissionGated && settings.mcpPerCall
+            if (perCall || settings.approvedMcpTools.isNotEmpty()) {
+                McpToolRegistry.approvedToolsForConversation(context, settings.approvedMcpTools, exposeAll = perCall).forEach { tool ->
+                    add(BoundedSkillTool(tool, isCancelled, MCP_TIMEOUT_MILLIS))
+                }
+            }
+            if (perCall) {
+                McpToolRegistry.resourceTools(context).forEach { tool ->
+                    add(BoundedSkillTool(tool, isCancelled, MCP_TIMEOUT_MILLIS))
+                }
             }
         }
     }

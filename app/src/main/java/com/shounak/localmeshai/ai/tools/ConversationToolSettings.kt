@@ -1,5 +1,6 @@
 package com.shounak.localmeshai.ai.tools
 
+import com.shounak.localmeshai.models.state.McpConfigCodec
 import com.shounak.localmeshai.utils.AppSettingsData
 
 /** The settings used to construct a conversation, compared only at request boundaries. */
@@ -12,14 +13,18 @@ internal data class ConversationToolSettings(
     val mcpEndpointsJson: String = "[]",
     val approvedMcpTools: Set<String> = emptySet(),
     /** Comma separated enabled SKILL.md package names; only non-empty while the use_skill toggle is on. */
-    val skillPackages: String = ""
+    val skillPackages: String = "",
+    /** MCP tools beyond the approved list are offered, each call guarded by a permission card. */
+    val mcpPerCall: Boolean = false
 ) {
     fun requiresRefresh(current: ConversationToolSettings): Boolean = this != current
 
     companion object {
         fun from(settings: AppSettingsData): ConversationToolSettings {
             val mcpApproved = if (settings.mcpEnabled) settings.approvedMcpTools else emptySet()
-            val hasMcp = settings.mcpEnabled && mcpApproved.isNotEmpty()
+            val mcpPerCall = settings.mcpEnabled && settings.askBeforeSensitiveTools &&
+                runCatching { McpConfigCodec.decode(settings.mcpEndpointsJson).any { it.enabled } }.getOrDefault(false)
+            val hasMcp = settings.mcpEnabled && (mcpApproved.isNotEmpty() || mcpPerCall)
             if (!settings.enableToolCalling && !settings.enableWebSearch && !hasMcp) {
                 return ConversationToolSettings(false, false, emptySet(), "[]", false, "[]", emptySet())
             }
@@ -44,7 +49,8 @@ internal data class ConversationToolSettings(
                 approvedMcpTools = mcpApproved,
                 skillPackages = if (SkillPackageTools.USE_SKILL in effective) {
                     SkillPackageFormat.encodeEnabled(SkillPackageFormat.parseEnabled(settings.enabledSkillPackages))
-                } else ""
+                } else "",
+                mcpPerCall = mcpPerCall
             )
         }
     }
