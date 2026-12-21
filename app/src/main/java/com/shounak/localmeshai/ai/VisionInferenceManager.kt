@@ -1264,7 +1264,8 @@ class VisionInferenceManager(context: Context) {
         if (!toolsDisabledForLoad && settings.enabled) {
             try {
                 val tools = com.shounak.localmeshai.ai.tools.LocalTools
-                    .forConversation(context, settings = settings, documentIds = { documentSearchDocumentIds }, permissionGated = true) { stopRequested || isBeingClosed }
+                    .forConversation(context, settings = settings, documentIds = { documentSearchDocumentIds }, permissionGated = true,
+                        bridgeAuthorizer = com.shounak.localmeshai.ai.tools.ToolBridgeAuthorizer.create(context) { permissionChatId }) { stopRequested || isBeingClosed }
                 val providers = tools.map { com.google.ai.edge.litertlm.tool(toolRecorder.recording(it, liteRtAuthorizer)) }
                 if (providers.isNotEmpty()) {
                     val config = com.shounak.localmeshai.ai.tools.LocalTools.conversationConfig(configBase, providers)

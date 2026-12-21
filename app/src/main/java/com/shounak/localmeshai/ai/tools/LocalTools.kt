@@ -21,10 +21,27 @@ internal object LocalTools {
     fun forConversation(context: Context, settings: ConversationToolSettings = ConversationToolSettings.from(AppSettings.getInstance(context).settings.value),
         documentIds: () -> Set<String> = { emptySet() },
         /** True only on paths where [ToolCallingLoop] shows permission cards; unapproved MCP tools and MCP resources are exposed only there. */
-        permissionGated: Boolean = false, isCancelled: () -> Boolean): List<ChatTool> = buildList {
+        permissionGated: Boolean = false,
+        /** Permission path for tools that run_javascript calls through solus.call; the bridge stays off without it. */
+        bridgeAuthorizer: (suspend (toolName: String, argumentsJson: String) -> PermissionDecision)? = null,
+        isCancelled: () -> Boolean): List<ChatTool> {
+        // The bridge looks tools up when code runs, after this list is complete.
+        var exposed: Map<String, ChatTool> = emptyMap()
+        val packageStore = if (settings.skillPackages.isNotEmpty()) SkillPackageStore.get(context) else null
+        val enabledPackages = SkillPackageFormat.parseEnabled(settings.skillPackages)
+        val installedPackages = packageStore?.list().orEmpty().filter { it.name in enabledPackages }
+        val tools = buildList<ChatTool> {
         if ("calculator" in settings.skills) add(CalculatorTool())
         if ("get_current_datetime" in settings.skills) add(CurrentDateTimeTool())
-        if (JavaScriptTool.NAME in settings.skills) add(BoundedSkillTool(JavaScriptTool(context), isCancelled))
+        if (JavaScriptTool.NAME in settings.skills) {
+            val libraries = libraryCatalog(packageStore, installedPackages)
+            val bridge = if (permissionGated && settings.toolBridge && bridgeAuthorizer != null) {
+                ToolBridge({ name -> exposed[name] }, bridgeAuthorizer)
+            } else null
+            val tool = JavaScriptTool(context, libraries, bridge)
+            add(if (bridge != null) BoundedSkillTool(tool, isCancelled, JavaScriptTool.BRIDGE_TIMEOUT_MILLIS)
+                else BoundedSkillTool(tool, isCancelled))
+        }
         if (ImageGenerationTool.NAME in settings.skills) add(BoundedSkillTool(ImageGenerationTool(context), isCancelled))
         if ("web_search" in settings.skills) add(WebSearchTool(context, isCancelled))
         if (settings.documentSearch && "search_documents" in settings.skills) {
@@ -55,11 +72,11 @@ internal object LocalTools {
         CustomSkillCodec.decode(settings.customSkills).filter { it.id in settings.skills }.forEach {
             add(BoundedSkillTool(it.definition().tool(services), isCancelled))
         }
-        if (SkillPackageTools.USE_SKILL in settings.skills && settings.skillPackages.isNotEmpty()) {
-            val store = SkillPackageStore.get(context)
-            val enabled = SkillPackageFormat.parseEnabled(settings.skillPackages)
-            val installed = store.list().filter { it.name in enabled }
-            SkillPackageTools.tools(installed, store) { code ->
+        if (SkillPackageTools.USE_SKILL in settings.skills && packageStore != null) {
+            val javascript = if (JavaScriptTool.NAME in settings.skills) {
+                SkillPackageTools.JavaScriptSupport(bridge = permissionGated && settings.toolBridge && bridgeAuthorizer != null)
+            } else null
+            SkillPackageTools.tools(installedPackages, packageStore, javascript) { code ->
                 JavaScriptTool(context).execute(JSONObject().put("code", code).toString())
             }.forEach { add(BoundedSkillTool(it, isCancelled)) }
         }
@@ -79,5 +96,17 @@ internal object LocalTools {
                 }
             }
         }
+    }
+        exposed = tools.associateBy { it.name }
+        return tools
+    }
+
+    /** Enabled skills that ship `lib/` files, or null when run_javascript has nothing to import. */
+    private fun libraryCatalog(store: SkillPackageStore?, installed: List<SkillPackageInfo>): JavaScriptLibraries? {
+        if (store == null) return null
+        val catalog = installed.mapNotNull { info ->
+            store.load(info.name)?.libraries?.takeIf { it.isNotEmpty() }?.let { info.name to it }
+        }.toMap()
+        return if (catalog.isEmpty()) null else JavaScriptLibraries(catalog) { skill, path -> store.readFile(skill, path) }
     }
 }

@@ -2217,7 +2217,8 @@ class ChatInferenceManager(context: Context) {
     /** [permissionGated]: the caller runs [com.shounak.localmeshai.ai.tools.ToolCallingLoop], which shows permission cards. */
     private fun toolsForNewConversation(permissionGated: Boolean = false): List<com.shounak.localmeshai.ai.tools.ChatTool> =
         com.shounak.localmeshai.ai.tools.LocalTools.forConversation(context, settings = requireNotNull(conversationToolSettings),
-            documentIds = { documentSearchDocumentIds }, permissionGated = permissionGated) { stopRequested || isBeingClosed }
+            documentIds = { documentSearchDocumentIds }, permissionGated = permissionGated,
+            bridgeAuthorizer = com.shounak.localmeshai.ai.tools.ToolBridgeAuthorizer.create(context) { permissionChatId }) { stopRequested || isBeingClosed }
 
     private fun createLiteRtConversation(thinkingMode: Boolean): Conversation? {
         val engine = liteRtEngine ?: return null

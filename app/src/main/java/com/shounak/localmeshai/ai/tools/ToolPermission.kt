@@ -74,6 +74,9 @@ object ToolPermissionPolicy {
         endpointLookup: (String, String) -> McpEndpointConfig?
     ): String {
         if (toolName in HardwareToolNames.ALL) return HardwareToolPolicy.detail(toolName, argumentsJson)
+        if (toolName == JavaScriptTool.NAME && argumentsJson.contains("solus.call")) {
+            return detailOf(toolName) + " The code asks to use other tools through solus.call; each one needs its own permission."
+        }
         if (!toolName.startsWith("mcp_")) return detailOf(toolName)
         val endpoint = endpointLookup(toolName, argumentsJson) ?: return detailOf(toolName)
         val host = hostOf(endpoint.url)

@@ -91,6 +91,35 @@ class SkillPackageTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun libFilesAreKeptListedAsLibrariesAndReadable() {
+        val parsed = SkillPackageFormat.fromBytes(zip("SKILL.md" to md(), "lib/serial.js" to "module.exports = {};",
+            "lib/deep/x.js" to "x", "lib/notes.txt" to "n"))
+        assertEquals(setOf("SKILL.md", "lib/serial.js"), parsed.files.keys)
+        failure { SkillPackageFormat.fromBytes(zip("SKILL.md" to md(), "lib/big.js" to "a".repeat(SkillPackageFormat.MAX_SCRIPT_CHARS + 1))) }
+        val root = Files.createTempDirectory("skills").toFile()
+        try {
+            val store = SkillPackageStore(root)
+            store.install(zip("SKILL.md" to md(), "ref/guide.md" to "g", "lib/serial.js" to "module.exports = {};").inputStream())
+            val pkg = store.load("pdf-notes")!!
+            assertEquals(listOf("lib/serial.js"), pkg.libraries)
+            assertEquals(listOf("ref/guide.md"), pkg.resources)
+            assertEquals("module.exports = {};", store.readFile("pdf-notes", "lib/serial.js"))
+            assertNull(store.readFile("pdf-notes", "lib/missing.js"))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun useSkillNamesImportableLibrariesOnlyWhenJavaScriptIsEnabled() {
+        val info = SkillPackageInfo("usb-tools", "USB helpers", "1")
+        val pkg = SkillPackage(info, "Follow me", emptyList(), emptyList(), listOf("lib/serial.js"))
+        val plain = JSONObject(UseSkillTool(listOf(info)) { pkg }.execute("""{"name":"usb-tools"}"""))
+        assertFalse(plain.has("libraries"))
+        val withJs = JSONObject(UseSkillTool(listOf(info), SkillPackageTools.JavaScriptSupport(bridge = true)) { pkg }.execute("""{"name":"usb-tools"}"""))
+        assertEquals("usb-tools/lib/serial.js", withJs.getJSONArray("libraries").getString(0))
+        assertTrue(withJs.getString("library_note").contains("solus.call"))
+        val noBridge = JSONObject(UseSkillTool(listOf(info), SkillPackageTools.JavaScriptSupport(bridge = false)) { pkg }.execute("""{"name":"usb-tools"}"""))
+        assertFalse(noBridge.getString("library_note").contains("solus.call"))
+    }
+
     @Test fun storeEnforcesPackageLimit() {
         val root = Files.createTempDirectory("skills").toFile()
         try {

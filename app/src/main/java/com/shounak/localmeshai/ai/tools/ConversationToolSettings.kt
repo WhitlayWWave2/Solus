@@ -17,7 +17,9 @@ internal data class ConversationToolSettings(
     /** MCP tools beyond the approved list are offered, each call guarded by a permission card. */
     val mcpPerCall: Boolean = false,
     /** USB/Bluetooth/storage tools are offered; only when permission cards are on, since every call needs one. */
-    val hardwareTools: Boolean = false
+    val hardwareTools: Boolean = false,
+    /** run_javascript may call other tools through solus.call; needs permission cards, like [hardwareTools]. */
+    val toolBridge: Boolean = false
 ) {
     fun requiresRefresh(current: ConversationToolSettings): Boolean = this != current
 
@@ -54,7 +56,8 @@ internal data class ConversationToolSettings(
                     SkillPackageFormat.encodeEnabled(SkillPackageFormat.parseEnabled(settings.enabledSkillPackages))
                 } else "",
                 mcpPerCall = mcpPerCall,
-                hardwareTools = hardware
+                hardwareTools = hardware,
+                toolBridge = settings.askBeforeSensitiveTools && JavaScriptTool.NAME in effective
             )
         }
     }

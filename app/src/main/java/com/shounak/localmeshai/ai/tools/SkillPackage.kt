@@ -13,13 +13,19 @@ data class SkillPackageInfo(val name: String, val description: String, val versi
 /** A validated package: [files] maps package-relative paths (SKILL.md included) to their bytes. */
 class ParsedSkillPackage(val info: SkillPackageInfo, val instructions: String, val files: Map<String, ByteArray>)
 
-/** A package read back from disk. [resources] and [scripts] are package-relative paths. */
+/**
+ * A package read back from disk. [resources] are package-relative paths, [scripts] are names under the scripts folder,
+ * and [libraries] are package-relative `lib/<file>.js` paths that run_javascript can import.
+ */
 data class SkillPackage(val info: SkillPackageInfo, val instructions: String,
-    val resources: List<String>, val scripts: List<String>)
+    val resources: List<String>, val scripts: List<String>, val libraries: List<String> = emptyList())
 
 /**
  * Anthropic-style SKILL.md packages: a folder or .zip with `SKILL.md` (front matter + instructions), optional text
- * resources and optional JavaScript files under `scripts/`. Parsing is pure Kotlin so it can be unit tested on the JVM.
+ * resources, optional JavaScript files under `scripts/` (run with run_skill_script) and optional JavaScript
+ * libraries under `lib/` (one level, `lib/<file>.js`). A library is a CommonJS style module that assigns its API to
+ * `module.exports`; run_javascript imports it as `skill-name/lib/<file>.js` and the code loads it with
+ * `solus.require`. Parsing is pure Kotlin so it can be unit tested on the JVM.
  */
 object SkillPackageFormat {
     const val SKILL_FILE = "SKILL.md"
@@ -31,8 +37,9 @@ object SkillPackageFormat {
     const val MAX_FILES = 64
     const val MAX_ZIP_ENTRIES = 400
     const val MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
-    /** Scripts must fit [JavaScriptTool.MAX_CODE_CHARS] together with the `input` prelude. */
+    /** Scripts and libraries must fit [JavaScriptTool.MAX_CODE_CHARS] together with the `input` prelude or user code. */
     const val MAX_SCRIPT_CHARS = 16_000
+    const val LIB_DIR = "lib/"
     const val MAX_INPUT_CHARS = 3_000
     private val NAME = Regex("[a-z0-9-]{1,48}")
     private val RESOURCE_EXTENSIONS = setOf("md", "txt", "json", "csv")
@@ -95,11 +102,11 @@ object SkillPackageFormat {
         return path.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
     }
 
-    /** Package-relative files that are kept: text resources anywhere and `.js` files under `scripts/`. */
+    /** Package-relative files that are kept: text resources anywhere and `.js` files directly under `scripts/` or `lib/`. */
     private fun isKept(path: String): Boolean {
         if (path == SKILL_FILE) return true
         val extension = path.substringAfterLast('.', "").lowercase()
-        if (path.startsWith("scripts/") && path.count { it == '/' } == 1) return extension == "js"
+        if ((path.startsWith("scripts/") || path.startsWith(LIB_DIR)) && path.count { it == '/' } == 1) return extension == "js"
         return extension in RESOURCE_EXTENSIONS
     }
 
@@ -165,7 +172,7 @@ object SkillPackageFormat {
         for ((path, bytes) in relative) {
             if (bytes.size > MAX_FILE_BYTES) throw SkillPackageException("$path is larger than ${MAX_FILE_BYTES / 1024} KB")
             total += bytes.size
-            if (path.startsWith("scripts/")) {
+            if (path.startsWith("scripts/") || path.startsWith(LIB_DIR)) {
                 if (decode(bytes, path).length > MAX_SCRIPT_CHARS) throw SkillPackageException("$path is longer than $MAX_SCRIPT_CHARS characters")
             } else if (path != SKILL_FILE) decode(bytes, path)
         }

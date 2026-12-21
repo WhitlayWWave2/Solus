@@ -67,14 +67,15 @@ class SkillPackageStore(private val root: File) {
         val (info, instructions) = runCatching { SkillPackageFormat.parseSkillMd(skill.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
         val files = dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).invariantSeparatorsPath }.sorted().toList()
         return SkillPackage(info, instructions,
-            resources = files.filter { it != SkillPackageFormat.SKILL_FILE && !it.startsWith("scripts/") },
-            scripts = files.filter { it.startsWith("scripts/") }.map { it.removePrefix("scripts/") })
+            resources = files.filter { it != SkillPackageFormat.SKILL_FILE && !it.startsWith("scripts/") && !it.startsWith(SkillPackageFormat.LIB_DIR) },
+            scripts = files.filter { it.startsWith("scripts/") }.map { it.removePrefix("scripts/") },
+            libraries = files.filter { it.startsWith(SkillPackageFormat.LIB_DIR) && it.endsWith(".js") })
     }
 
     /** Reads a listed resource or script; paths outside the installed file list are never touched. */
     @Synchronized fun readFile(name: String, relativePath: String): String? {
         val pkg = load(name) ?: return null
-        val allowed = relativePath in pkg.resources || (relativePath.startsWith("scripts/") && relativePath.removePrefix("scripts/") in pkg.scripts)
+        val allowed = relativePath in pkg.resources || relativePath in pkg.libraries || (relativePath.startsWith("scripts/") && relativePath.removePrefix("scripts/") in pkg.scripts)
         if (!allowed) return null
         return runCatching { File(File(root, name), relativePath).readText(Charsets.UTF_8) }.getOrNull()
     }
