@@ -19,7 +19,7 @@ data class SkillPackage(val info: SkillPackageInfo, val instructions: String,
 
 /**
  * Anthropic-style SKILL.md packages: a folder or .zip with `SKILL.md` (front matter + instructions), optional text
- * resources and optional `scripts/*.js`. Parsing is pure Kotlin so it can be unit tested on the JVM.
+ * resources and optional JavaScript files under `scripts/`. Parsing is pure Kotlin so it can be unit tested on the JVM.
  */
 object SkillPackageFormat {
     const val SKILL_FILE = "SKILL.md"
