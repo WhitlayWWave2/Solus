@@ -10,7 +10,9 @@ internal data class ConversationToolSettings(
     val customSkills: String,
     val mcpEnabled: Boolean = false,
     val mcpEndpointsJson: String = "[]",
-    val approvedMcpTools: Set<String> = emptySet()
+    val approvedMcpTools: Set<String> = emptySet(),
+    /** Comma separated enabled SKILL.md package names; only non-empty while the use_skill toggle is on. */
+    val skillPackages: String = ""
 ) {
     fun requiresRefresh(current: ConversationToolSettings): Boolean = this != current
 
@@ -22,7 +24,7 @@ internal data class ConversationToolSettings(
                 return ConversationToolSettings(false, false, emptySet(), "[]", false, "[]", emptySet())
             }
             val custom = CustomSkillCodec.decode(settings.customToolSkills).filter { it.id in settings.enabledToolSkills }.sortedBy { it.id }
-            val available = SkillCatalog.defaults + SkillCatalog.builtins.map { it.id } + custom.map { it.id } + JavaScriptTool.NAME + ImageGenerationTool.NAME
+            val available = SkillCatalog.defaults + SkillCatalog.builtins.map { it.id } + custom.map { it.id } + JavaScriptTool.NAME + ImageGenerationTool.NAME + SkillPackageTools.USE_SKILL
             val effective = mutableSetOf<String>()
             if (settings.enableToolCalling) {
                 effective.addAll(settings.enabledToolSkills.intersect(available).let {
@@ -39,7 +41,10 @@ internal data class ConversationToolSettings(
                 customSkills = if (custom.isEmpty()) "[]" else CustomSkillCodec.encode(custom),
                 mcpEnabled = settings.mcpEnabled,
                 mcpEndpointsJson = if (settings.mcpEnabled) settings.mcpEndpointsJson else "[]",
-                approvedMcpTools = mcpApproved
+                approvedMcpTools = mcpApproved,
+                skillPackages = if (SkillPackageTools.USE_SKILL in effective) {
+                    SkillPackageFormat.encodeEnabled(SkillPackageFormat.parseEnabled(settings.enabledSkillPackages))
+                } else ""
             )
         }
     }

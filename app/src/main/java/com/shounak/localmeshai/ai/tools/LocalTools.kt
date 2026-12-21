@@ -50,6 +50,14 @@ internal object LocalTools {
         CustomSkillCodec.decode(settings.customSkills).filter { it.id in settings.skills }.forEach {
             add(BoundedSkillTool(it.definition().tool(services), isCancelled))
         }
+        if (SkillPackageTools.USE_SKILL in settings.skills && settings.skillPackages.isNotEmpty()) {
+            val store = SkillPackageStore.get(context)
+            val enabled = SkillPackageFormat.parseEnabled(settings.skillPackages)
+            val installed = store.list().filter { it.name in enabled }
+            SkillPackageTools.tools(installed, store) { code ->
+                JavaScriptTool(context).execute(JSONObject().put("code", code).toString())
+            }.forEach { add(BoundedSkillTool(it, isCancelled)) }
+        }
         if (settings.mcpEnabled && settings.approvedMcpTools.isNotEmpty()) {
             McpToolRegistry.approvedToolsForConversation(context, settings.approvedMcpTools).forEach { tool ->
                 add(BoundedSkillTool(tool, isCancelled))

@@ -31,7 +31,7 @@ object ToolPermissionPolicy {
     const val DENIED_RESULT =
         """{"status":"denied_by_user","note":"The user declined this action. Do not retry it; continue without it or ask the user."}"""
 
-    private val askToolNames = setOf(JavaScriptTool.NAME, ImageGenerationTool.NAME, "web_search")
+    private val askToolNames = setOf(JavaScriptTool.NAME, ImageGenerationTool.NAME, "web_search", SkillPackageTools.RUN_SCRIPT)
 
     fun riskOf(toolName: String): ToolRisk = when {
         toolName in askToolNames -> ToolRisk.ASK
@@ -43,6 +43,7 @@ object ToolPermissionPolicy {
         toolName == JavaScriptTool.NAME -> "JavaScript"
         toolName == ImageGenerationTool.NAME -> "image generation"
         toolName == "web_search" -> "web search"
+        toolName == SkillPackageTools.RUN_SCRIPT -> "skill script"
         toolName.startsWith("mcp_") -> "MCP tool $toolName"
         else -> toolName
     }
@@ -51,6 +52,7 @@ object ToolPermissionPolicy {
         toolName == JavaScriptTool.NAME -> "Runs the code below in Solus's sandbox on this device."
         toolName == ImageGenerationTool.NAME -> "Generates an image on this device; it takes time and battery."
         toolName == "web_search" -> "Sends this query over the internet to your search provider."
+        toolName == SkillPackageTools.RUN_SCRIPT -> "Runs a script from an installed skill package in Solus's offline JavaScript sandbox."
         toolName.startsWith("mcp_") -> "Calls an external MCP server over the network."
         else -> "Runs the tool \"$toolName\"."
     }

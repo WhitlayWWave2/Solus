@@ -29,7 +29,7 @@ data class AppSettingsData(
     val llamaBackendPreference: String = "AUTO",
     val enableToolCalling: Boolean = false,
     val warmupAfterLoading: Boolean = true,
-    val enabledToolSkills: Set<String> = setOf("calculator", "get_current_datetime", "search_documents"),
+    val enabledToolSkills: Set<String> = setOf("calculator", "get_current_datetime", "search_documents", "use_skill"),
     val customToolSkills: String = "[]",
     val enableRag: Boolean = false,
     val enableVlmEnhancedRag: Boolean = true,
@@ -69,7 +69,9 @@ data class AppSettingsData(
     val mcpEndpointsJson: String = "[]",
     val approvedMcpTools: Set<String> = emptySet(),
     // Ask for Allow/Deny in the chat before MCP, JavaScript, web search or image tools run
-    val askBeforeSensitiveTools: Boolean = true
+    val askBeforeSensitiveTools: Boolean = true,
+    // Comma separated names of enabled SKILL.md packages (installed under filesDir/skills)
+    val enabledSkillPackages: String = ""
 )
 
 class AppSettings internal constructor(
@@ -111,7 +113,7 @@ class AppSettings internal constructor(
             } ?: "AUTO",
             enableToolCalling = prefs.getBoolean(KEY_ENABLE_TOOL_CALLING, false),
             warmupAfterLoading = prefs.getBoolean("warmup_after_loading", true),
-            enabledToolSkills = prefs.getStringSet(KEY_TOOL_SKILLS, setOf("calculator", "get_current_datetime", "search_documents"))?.toSet().orEmpty(),
+            enabledToolSkills = prefs.getStringSet(KEY_TOOL_SKILLS, setOf("calculator", "get_current_datetime", "search_documents", "use_skill"))?.toSet().orEmpty(),
             customToolSkills = prefs.getString(KEY_CUSTOM_SKILLS, "[]")?.takeIf {
                 runCatching { com.shounak.localmeshai.ai.tools.CustomSkillCodec.decode(it) }.isSuccess
             } ?: "[]",
@@ -159,7 +161,9 @@ class AppSettings internal constructor(
                 runCatching { com.shounak.localmeshai.models.state.McpConfigCodec.decode(it) }.isSuccess
             } ?: "[]",
             approvedMcpTools = prefs.getStringSet(KEY_APPROVED_MCP_TOOLS, emptySet())?.toSet().orEmpty(),
-            askBeforeSensitiveTools = prefs.getBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, true)
+            askBeforeSensitiveTools = prefs.getBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, true),
+            enabledSkillPackages = com.shounak.localmeshai.ai.tools.SkillPackageFormat.encodeEnabled(
+                com.shounak.localmeshai.ai.tools.SkillPackageFormat.parseEnabled(prefs.getString(KEY_ENABLED_SKILL_PACKAGES, "") ?: ""))
         )
     }
 
@@ -214,6 +218,7 @@ class AppSettings internal constructor(
             .putBoolean("warmup_after_loading", updated.warmupAfterLoading)
             .putStringSet(KEY_TOOL_SKILLS, updated.enabledToolSkills.toSet())
             .putString(KEY_CUSTOM_SKILLS, updated.customToolSkills)
+            .putString(KEY_ENABLED_SKILL_PACKAGES, updated.enabledSkillPackages)
             .putBoolean(KEY_ENABLE_RAG, updated.enableRag)
             .putBoolean(KEY_ENABLE_VLM_ENHANCED_RAG, updated.enableVlmEnhancedRag)
             .putInt(KEY_RAG_TOP_K, updated.ragTopK)
@@ -361,6 +366,7 @@ class AppSettings internal constructor(
         private const val KEY_ENABLE_TOOL_CALLING = "enable_tool_calling"
         private const val KEY_TOOL_SKILLS = "enabled_tool_skills"
         private const val KEY_CUSTOM_SKILLS = "custom_tool_skills"
+        private const val KEY_ENABLED_SKILL_PACKAGES = "enabled_skill_packages"
         private const val KEY_ENABLE_RAG = "enable_rag"
         private const val KEY_ENABLE_VLM_ENHANCED_RAG = "enable_vlm_enhanced_rag"
         private const val KEY_RAG_TOP_K = "rag_top_k"
