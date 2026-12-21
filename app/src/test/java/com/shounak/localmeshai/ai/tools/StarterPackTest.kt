@@ -357,11 +357,13 @@ class StarterPackTest {
 
     @Test fun knowledgeImpliesDocumentSearchAndRag() {
         val withDocs = StarterPackFormat.parse(pack(extra = ""","knowledge":["starter-knowledge/work/a.md"]"""))
-        val merged = StarterPackMerge.merge(AppSettingsData(), withDocs, emptySet())
+        // search_documents is on by default, so start from settings without it.
+        val base = AppSettingsData().let { it.copy(enabledToolSkills = it.enabledToolSkills - "search_documents") }
+        val merged = StarterPackMerge.merge(base, withDocs, emptySet())
         assertTrue(merged.settings.enableRag)
         assertTrue("search_documents" in merged.settings.enabledToolSkills)
         assertTrue(merged.settings.enableToolCalling)
-        val without = StarterPackMerge.merge(AppSettingsData(), StarterPackFormat.parse(pack()), emptySet())
+        val without = StarterPackMerge.merge(base, StarterPackFormat.parse(pack()), emptySet())
         assertFalse(without.settings.enableRag)
         assertFalse("search_documents" in without.settings.enabledToolSkills)
         // Applying twice changes nothing more.
