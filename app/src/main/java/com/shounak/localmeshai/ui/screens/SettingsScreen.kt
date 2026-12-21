@@ -1128,6 +1128,12 @@ fun SettingsDialog(
                                             checked = settingsData.enableToolCalling,
                                             onCheckedChange = { enabled -> appSettings.updateSettings { it.copy(enableToolCalling = enabled) } }
                                         )
+                                        SettingsSwitchRow(
+                                            title = "Ask before sensitive tools",
+                                            subtitle = "Show Allow/Deny buttons in the chat before MCP, JavaScript, web search or image tools run",
+                                            checked = settingsData.askBeforeSensitiveTools,
+                                            onCheckedChange = { enabled -> appSettings.updateSettings { it.copy(askBeforeSensitiveTools = enabled) } }
+                                        )
                                         OutlinedButton(onClick = { showToolSkills = true }, modifier = Modifier.fillMaxWidth()) {
                                             Text("Manage tool skills")
                                         }

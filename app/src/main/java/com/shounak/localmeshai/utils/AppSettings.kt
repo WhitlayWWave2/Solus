@@ -67,7 +67,9 @@ data class AppSettingsData(
     // Model Context Protocol (MCP) Client
     val mcpEnabled: Boolean = false,
     val mcpEndpointsJson: String = "[]",
-    val approvedMcpTools: Set<String> = emptySet()
+    val approvedMcpTools: Set<String> = emptySet(),
+    // Ask for Allow/Deny in the chat before MCP, JavaScript, web search or image tools run
+    val askBeforeSensitiveTools: Boolean = true
 )
 
 class AppSettings internal constructor(
@@ -156,7 +158,8 @@ class AppSettings internal constructor(
             mcpEndpointsJson = prefs.getString(KEY_MCP_ENDPOINTS_JSON, "[]")?.takeIf {
                 runCatching { com.shounak.localmeshai.models.state.McpConfigCodec.decode(it) }.isSuccess
             } ?: "[]",
-            approvedMcpTools = prefs.getStringSet(KEY_APPROVED_MCP_TOOLS, emptySet())?.toSet().orEmpty()
+            approvedMcpTools = prefs.getStringSet(KEY_APPROVED_MCP_TOOLS, emptySet())?.toSet().orEmpty(),
+            askBeforeSensitiveTools = prefs.getBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, true)
         )
     }
 
@@ -241,6 +244,7 @@ class AppSettings internal constructor(
             .putBoolean(KEY_MCP_ENABLED, updated.mcpEnabled)
             .putString(KEY_MCP_ENDPOINTS_JSON, updated.mcpEndpointsJson)
             .putStringSet(KEY_APPROVED_MCP_TOOLS, updated.approvedMcpTools.toSet())
+            .putBoolean(KEY_ASK_BEFORE_SENSITIVE_TOOLS, updated.askBeforeSensitiveTools)
         if (updated.customTextColorArgb != null) {
             editor.putInt(KEY_CUSTOM_TEXT_COLOR_ARGB, updated.customTextColorArgb)
         } else {
@@ -387,6 +391,7 @@ class AppSettings internal constructor(
         private const val KEY_MCP_ENABLED = "mcp_enabled"
         private const val KEY_MCP_ENDPOINTS_JSON = "mcp_endpoints_json"
         private const val KEY_APPROVED_MCP_TOOLS = "approved_mcp_tools"
+        private const val KEY_ASK_BEFORE_SENSITIVE_TOOLS = "ask_before_sensitive_tools"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_TOP_P = 0.90f

@@ -351,6 +351,14 @@ object SettingsSearchIndex {
             targetSubMenu = SettingsSubMenu.AGENT_TOOLS
         ),
         SearchableSetting(
+            id = "agent_ask_before_tools",
+            title = "Ask Before Sensitive Tools",
+            subtitle = "Show Allow/Deny buttons in the chat before MCP, JavaScript, web search or image tools run",
+            keywords = "ask permission approve allow deny confirm sensitive tools mcp javascript web search image consent prompt card",
+            category = "AGENT > Agent & Tools",
+            targetSubMenu = SettingsSubMenu.AGENT_TOOLS
+        ),
+        SearchableSetting(
             id = "agent_calculator_tool",
             title = "Calculator Tool",
             subtitle = "Perform exact arithmetic evaluations, trigonometry, and unit math",

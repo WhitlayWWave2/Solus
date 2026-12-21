@@ -122,6 +122,8 @@ class ChatInferenceManager(context: Context) {
     @Volatile private var activeMediaPipeSession: LlmInferenceSession? = null
     @Volatile private var activeMediaPipeFuture: Future<String>? = null
     @Volatile private var stopRequested = false
+    /** Chat whose "always allow" tool choices apply to the generation in flight. */
+    @Volatile private var permissionChatId = ""
     @Volatile private var activeLiteRtAdapter: LiteRtStreamAdapter? = null
     @Volatile private var lastLiteRtSnapshot: StructuredResponseSnapshot? = null
     @Volatile private var isBeingClosed = false
@@ -1048,6 +1050,7 @@ class ChatInferenceManager(context: Context) {
     ): InferenceExecutionResult = withContext(Dispatchers.IO) {
         this@ChatInferenceManager.documentSearchDocumentIds = documentSearchDocumentIds.toSet()
         stopRequested = false
+        permissionChatId = sessionId
         lastToolsRequestId = requestId
         liteRtToolRecorder.clear()
         ggufToolRecorder.clear()
@@ -1953,7 +1956,15 @@ class ChatInferenceManager(context: Context) {
                             if (stopRequested || isBeingClosed) throw CancellationException("Generation cancelled")
                         },
                         onToolStart = { onProgress?.invoke(RequestProgress.UsingTools) },
-                        onStateChange = { _toolTurnState.value = it }
+                        onStateChange = { _toolTurnState.value = it },
+                        authorize = { toolName, argumentsJson ->
+                            com.shounak.localmeshai.ai.tools.ToolPermissionBroker.authorize(
+                                chatId = permissionChatId,
+                                toolName = toolName,
+                                argumentsJson = argumentsJson,
+                                askEnabled = AppSettings.getInstance(context).settings.value.askBeforeSensitiveTools
+                            )
+                        }
                     ) { request ->
                         var parsed: String? = null
                         onProgress?.invoke(RequestProgress.ProcessingPrompt)
@@ -2151,6 +2162,8 @@ class ChatInferenceManager(context: Context) {
 
     fun cancelGeneration() {
         stopRequested = true
+        // A pending permission card must not keep the tool loop waiting after Stop.
+        com.shounak.localmeshai.ai.tools.ToolPermissionBroker.cancelAll()
         portableTextEngine?.stop()
         runCatching { llamaCppEngine?.stop() }.onFailure { error ->
             Log.w(TAG, "Native stop failed; shutdown will retain ownership until close succeeds", error)
