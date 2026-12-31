@@ -498,7 +498,11 @@ dependencies {
     // MediaPipe's compiled model/options classes reference these annotations.
     // They were formerly supplied indirectly by the removed transport chain.
     implementation(libs.auto.value.annotations)
-    implementation(libs.litert.lm)
+    // litertlm 0.21.0 also pulls litert-ynnpack 2.5.0, which shares the namespace
+    // com.google.ai.edge.litert.impl with litert 2.5.0 and breaks the manifest merge. Test build only.
+    implementation(libs.litert.lm) {
+        exclude(group = "com.google.ai.edge.litert", module = "litert-ynnpack")
+    }
     implementation(libs.litert)
     implementation(libs.tensorflow.lite)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
