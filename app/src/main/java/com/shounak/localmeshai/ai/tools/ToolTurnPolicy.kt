@@ -8,7 +8,7 @@ internal object ToolTurnPolicy {
         "good morning", "good afternoon", "good evening",
         "hola", "hola que tal", "que tal", "buenas", "buenos dias", "buenas tardes", "buenas noches",
         "how are you", "how are you doing", "what's up", "whats up",
-        "thanks", "thank you", "gracias", "ok", "okay", "bye", "goodbye", "adios"
+        "thanks", "thank you", "gracias", "bye", "goodbye", "adios"
     )
 
     fun needsTools(messages: List<Pair<String, String>>): Boolean {
