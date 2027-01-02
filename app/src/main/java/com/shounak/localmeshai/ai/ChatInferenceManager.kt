@@ -2173,7 +2173,9 @@ class ChatInferenceManager(context: Context) {
                             onToken = {}
                         )
                         if (status == LlamaGenerationResult.Stopped) throw CancellationException("Generation cancelled")
-                        org.json.JSONObject(checkNotNull(parsed) { "Missing tool response" }).also(toolStream::complete)
+                        org.json.JSONObject(checkNotNull(parsed) { "Missing tool response" })
+                            .also { com.shounak.localmeshai.ai.tools.TextToolCallParser.recover(it, request, ggufConversationTools.map { tool -> tool.name }.toSet()) }
+                            .also(toolStream::complete)
                     }
                     val toolContent = toolResult.optString("content", "")
                     val toolReasoning = toolResult.optString("reasoning_content", "")
