@@ -169,6 +169,11 @@ android {
             } else if (keystorePropertiesFile.isFile) {
                 signingConfig = signingConfigs.getByName("release")
             }
+            if (isReleaseSmoke) {
+                // Fork-only minified test build: its own id and the debug key, so it installs beside the official app.
+                applicationIdSuffix = ".advisor"
+                versionNameSuffix = "-advisor-release"
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             optimization {
