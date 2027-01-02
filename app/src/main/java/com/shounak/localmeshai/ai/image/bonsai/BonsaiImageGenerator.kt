@@ -159,16 +159,39 @@ class BonsaiImageGenerator private constructor(private val appContext: Context) 
         outputDir: File,
         onStageProgress: (BonsaiPipeline.Progress) -> Unit = {}
     ): BonsaiGenerationResult = genMutex.withLock {
-        val meta = getOrLoadMeta()
-        val tokenizer = getOrLoadTokenizer()
+        var stage = BonsaiStage.Tokenizer
+        var stageDetail = ""
+        // Each step is written to the native breadcrumb first, so a native abort (which no catch can see)
+        // still leaves the step in the crash report that Solus recovers on the next launch.
+        fun mark(next: BonsaiStage, detail: String = "") {
+            stage = next
+            stageDetail = detail
+            val step = if (next == BonsaiStage.Dit) "_" + detail.removePrefix("step ").replace("/", "of") else ""
+            val tag = "bonsai_t2i_$size:${next.tag}$step"
+            NativeBreadcrumbStore.record(
+                context = appContext,
+                lastAction = tag,
+                activeModelName = model.name,
+                modelFormat = "LiteRT",
+                activeBackend = "XNNPACK CPU",
+                contextWindow = QwenTokenizer.SEQ_LEN,
+                freeRamMb = DeviceUtils.getAvailableRamMb(appContext)
+            )
+        }
+        try {
+            mark(BonsaiStage.Tokenizer)
+            val meta = getOrLoadMeta()
+            val tokenizer = getOrLoadTokenizer()
 
-        val refusal = PromptRules.refusal(prompt, tokenizer)
-        if (refusal != null) throw IllegalArgumentException(refusal)
+            val refusal = PromptRules.refusal(prompt, tokenizer)
+            if (refusal != null) throw IllegalArgumentException(refusal)
 
-        val missing = BonsaiPipeline.missingFilesForSize(model.modelsDir, meta, size)
-        if (missing.isNotEmpty()) throw BonsaiPipeline.MissingModels(missing)
+            mark(BonsaiStage.FileCheck)
+            val missing = BonsaiPipeline.missingFilesForSize(model.modelsDir, meta, size)
+            if (missing.isNotEmpty()) throw BonsaiPipeline.MissingModels(missing)
 
-        return@withLock withContext(Dispatchers.Default) {
+            return@withLock withContext(Dispatchers.Default) {
+            mark(BonsaiStage.Memory)
             val (ramOk, ramWarning) = DeviceUtils.checkBonsaiAvailableRam(appContext, size)
             if (!ramOk) {
                 throw IllegalStateException(ramWarning)
@@ -181,15 +204,6 @@ class BonsaiImageGenerator private constructor(private val appContext: Context) 
                 if (cause != null) pipeline.cancelled = true
             }
             try {
-                NativeBreadcrumbStore.record(
-                    context = appContext,
-                    lastAction = "bonsai_t2i_${size}",
-                    activeModelName = model.name,
-                    modelFormat = "LiteRT",
-                    activeBackend = "XNNPACK CPU",
-                    contextWindow = QwenTokenizer.SEQ_LEN,
-                    freeRamMb = DeviceUtils.getAvailableRamMb(appContext)
-                )
                 val result = pipeline.generate(
                     tokenizer = tokenizer,
                     prompt = prompt.trim(),
@@ -197,12 +211,14 @@ class BonsaiImageGenerator private constructor(private val appContext: Context) 
                     steps = steps,
                     size = size,
                     threads = threads,
-                    progress = onStageProgress
+                    progress = onStageProgress,
+                    onStage = { next, detail -> mark(next, detail) }
                 )
                 if (!isActive || pipeline.cancelled) {
                     throw CancellationException("Bonsai image generation cancelled.")
                 }
 
+                mark(BonsaiStage.Save)
                 val bitmap = rgbToBitmap(result.rgb, result.size, result.size)
                 val outFile = try {
                     outputDir.mkdirs()
@@ -233,6 +249,25 @@ class BonsaiImageGenerator private constructor(private val appContext: Context) 
                 }
                 NativeBreadcrumbStore.markIdle(appContext)
             }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BonsaiPipeline.Cancelled) {
+            throw e
+        } catch (e: BonsaiStageException) {
+            throw e
+        } catch (t: Throwable) {
+            // Name the stage and keep a copyable report; prompt refusals are the user's to fix, not a model fault.
+            if (t is IllegalArgumentException && stage == BonsaiStage.Tokenizer) throw t
+            val expected = t is BonsaiPipeline.MissingModels || (t is IllegalStateException && stage == BonsaiStage.Memory)
+            val wrapped = BonsaiStageException(stage, stageDetail, t, expected)
+            runCatching {
+                BonsaiDiagnostics.store(
+                    appContext,
+                    BonsaiDiagnostics.build(appContext, model, size, steps, threads, stage, stageDetail, t)
+                )
+            }
+            throw wrapped
         }
     }
 
