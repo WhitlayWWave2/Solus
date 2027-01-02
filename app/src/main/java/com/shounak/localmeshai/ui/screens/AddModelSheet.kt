@@ -742,7 +742,7 @@ private fun HuggingFaceImportSection(
     val totalRamGiB = remember(context) { com.shounak.localmeshai.utils.DeviceUtils.getTotalRamGB(context) }
     var previewTarget by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var showAuthorDialog by remember { mutableStateOf(false) }
-    val sortMenu = com.shounak.localmeshai.utils.rememberDropdownToggleState()
+    val sortMenu = com.shounak.localmeshai.utils.rememberDropdownToggle()
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     com.shounak.localmeshai.utils.KeepKeyboardWhileDropdown(open = sortMenu.expanded, restoreFocusTo = searchFocus)
     var authorDraft by remember { mutableStateOf("") }
