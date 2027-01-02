@@ -340,6 +340,7 @@ class StableDiffusionEngine private constructor(private val appContext: Context)
 
         init {
             try {
+                com.shounak.localmeshai.utils.NativeTerminateHandling.keepOriginalAbortMessage()
                 System.loadLibrary("solus_sd")
                 isLibraryLoaded = true
                 safeLogI("Successfully loaded native libsolus_sd.so")
