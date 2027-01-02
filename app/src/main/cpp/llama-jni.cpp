@@ -600,6 +600,10 @@ struct LlamaContextHolder {
     std::string kv_type_name = "f16";
     std::string fa_type_name = "auto";
     std::vector<llama_token> cached_tokens;
+    // In-RAM copy of the KV state for the stable leading part of tool prompts (system + tool schemas),
+    // so a new chat or a plain-chat retry does not re-process thousands of identical tokens.
+    std::vector<llama_token> snap_tokens;
+    std::vector<uint8_t> snap_data;
 
     // Cached compiled Jinja2 chat template: avoids re-parsing model metadata 3-4x per turn.
     common_chat_templates_ptr chat_templates;
@@ -1086,7 +1090,9 @@ static bool format_and_tokenize_prompt(
         size_t document_limit = SIZE_MAX,
         bool enable_thinking = true,
         std::unique_ptr<common_chat_session> * out_session = nullptr,
-        double * out_session_ms = nullptr) {
+        double * out_session_ms = nullptr,
+        size_t * out_stable_prefix = nullptr) {
+    if (out_stable_prefix) *out_stable_prefix = 0;
     if (!holder || !holder->model || !holder->vocab || !holder->ctx) {
         out_error = "Model context is invalid";
         out_failure_category = SOLUS_FAILURE_UNKNOWN;
@@ -1169,6 +1175,30 @@ static bool format_and_tokenize_prompt(
                 }
                 *out_session = std::move(local_session);
                 if (request.value("allow_calls", true) && (*out_session)->parser().empty()) throw std::runtime_error("Template has no tool-call parser");
+            }
+            if (out_stable_prefix) {
+                // Leading tokens shared by every conversation with these tools: render the same system
+                // messages plus a throwaway first user turn and keep what both prompts have in common.
+                try {
+                    common_chat_templates_inputs probe = inputs;
+                    probe.messages.clear();
+                    for (const auto & m : inputs.messages) {
+                        if (m.role != "system") break;
+                        probe.messages.push_back(m);
+                    }
+                    common_chat_msg probe_user;
+                    probe_user.role = "user";
+                    probe_user.content = "\x01 probe";
+                    probe.messages.push_back(probe_user);
+                    auto probe_params = common_chat_templates_apply(tmpls, probe);
+                    std::vector<llama_token> probe_tokens = common_tokenize(holder->ctx, probe_params.prompt.str(), true, true);
+                    strip_duplicate_leading_bos(holder->vocab, probe_tokens);
+                    size_t common = 0;
+                    while (common < probe_tokens.size() && common < out_tokens.size() && probe_tokens[common] == out_tokens[common]) ++common;
+                    *out_stable_prefix = common > 8 ? common - 8 : 0;
+                } catch (...) {
+                    *out_stable_prefix = 0;
+                }
             }
             return true;
         } catch (const std::exception & e) {
@@ -2850,7 +2880,8 @@ Java_com_shounak_localmeshai_ai_LlamaCppEngine_nativeGenerateMultimodalStream(
         std::vector<llama_token> prompt_tokens;
         std::string prompt_err;
         int prompt_cat = SOLUS_FAILURE_NONE;
-        if (!format_and_tokenize_prompt(holder.get(), env, prompt_str, roles_array, contents_array, prompt_tokens, prompt_err, prompt_cat, max_tokens, 0, SIZE_MAX, enable_thinking, &chat_session, &chat_session_ms)) {
+        size_t stable_prefix = 0;
+        if (!format_and_tokenize_prompt(holder.get(), env, prompt_str, roles_array, contents_array, prompt_tokens, prompt_err, prompt_cat, max_tokens, 0, SIZE_MAX, enable_thinking, &chat_session, &chat_session_ms, &stable_prefix)) {
             set_last_failure(prompt_cat, -4, prompt_err);
             if (on_error_method) call_jni_string_method_checked(env, callback_obj, on_error_method, prompt_err.c_str());
             return -4;
@@ -2859,6 +2890,26 @@ Java_com_shounak_localmeshai_ai_LlamaCppEngine_nativeGenerateMultimodalStream(
         tmpl_tok_ms = std::chrono::duration<double, std::milli>(kv_eval_started - prefill_started).count();
 
         size_t reused_tokens = reusable_prompt_tokens(holder->cached_tokens, prompt_tokens);
+        bool snapshot_restored = false;
+        if (!holder->snap_tokens.empty() && !holder->snap_data.empty() && reused_tokens < holder->snap_tokens.size() &&
+            prompt_tokens.size() > holder->snap_tokens.size() && !llama_model_has_encoder(holder->model) &&
+            std::equal(holder->snap_tokens.begin(), holder->snap_tokens.end(), prompt_tokens.begin())) {
+            clear_prompt_cache(holder);
+            const size_t restored = llama_state_seq_set_data(holder->ctx, holder->snap_data.data(), holder->snap_data.size(), 0);
+            if (restored > 0) {
+                holder->cached_tokens = holder->snap_tokens;
+                reused_tokens = holder->snap_tokens.size();
+                snapshot_restored = true;
+                LOGI("SolusLlamaJNI: restored KV snapshot of %zu stable prompt tokens (%zu bytes)", reused_tokens, holder->snap_data.size());
+            } else {
+                clear_prompt_cache(holder);
+                holder->snap_tokens.clear();
+                holder->snap_data.clear();
+                reused_tokens = 0;
+                LOGW("SolusLlamaJNI: KV snapshot restore failed; dropped snapshot");
+            }
+        }
+        (void) snapshot_restored;
         llama_memory_t mem = llama_get_memory(holder->ctx);
         // IRIDIS SWA guard: if sliding-window attention evicted the start of the cached prefix,
         // partial rollback into an incomplete window is unsafe/invalid — clear cleanly instead.
@@ -2968,6 +3019,16 @@ Java_com_shounak_localmeshai_ai_LlamaCppEngine_nativeGenerateMultimodalStream(
             bool aborted = false;
             bool decode_failed = false;
             int32_t last_dec_res = 0;
+            // Save the KV state once the stable leading part (system + tool schemas) is processed.
+            constexpr size_t kMinSnapshotTokens = 256;
+            constexpr size_t kMaxSnapshotBytes = 200u * 1024u * 1024u;
+            size_t snap_n = 0;
+            if (stable_prefix >= kMinSnapshotTokens && stable_prefix < prompt_tokens.size() && reused_tokens <= stable_prefix &&
+                llama_model_n_swa(holder->model) <= 0) {
+                const bool already = holder->snap_tokens.size() == stable_prefix && !holder->snap_data.empty() &&
+                    std::equal(holder->snap_tokens.begin(), holder->snap_tokens.end(), prompt_tokens.begin());
+                if (!already) snap_n = stable_prefix;
+            }
             for (size_t i = reused_tokens; i < prompt_tokens.size(); ++i) {
                 if (holder->stop_requested.load(std::memory_order_relaxed) || holder->is_closed.load(std::memory_order_relaxed)) {
                     aborted = true;
@@ -2975,17 +3036,34 @@ Java_com_shounak_localmeshai_ai_LlamaCppEngine_nativeGenerateMultimodalStream(
                 }
                 bool is_last = (i == prompt_tokens.size() - 1);
                 batch_add(batch, prompt_tokens[i], static_cast<llama_pos>(i), seq_ids, is_last);
+                const bool snap_point = snap_n > 0 && (i + 1 == snap_n);
 
-                if (batch.n_tokens == batch_size || is_last) {
+                if (batch.n_tokens == batch_size || is_last || snap_point) {
                     int32_t dec_res = llama_decode(holder->ctx, batch);
                     if (dec_res != 0) {
                         last_dec_res = dec_res;
                         decode_failed = true;
                         break;
                     }
+                    if (snap_point) {
+                        const size_t need = llama_state_seq_get_size(holder->ctx, 0);
+                        if (need > 0 && need <= kMaxSnapshotBytes) {
+                            std::vector<uint8_t> buf(need);
+                            const size_t got = llama_state_seq_get_data(holder->ctx, buf.data(), need, 0);
+                            if (got == need) {
+                                holder->snap_data.swap(buf);
+                                holder->snap_tokens.assign(prompt_tokens.begin(), prompt_tokens.begin() + static_cast<std::ptrdiff_t>(snap_n));
+                                LOGI("SolusLlamaJNI: saved KV snapshot of %zu stable prompt tokens (%zu bytes)", snap_n, need);
+                            }
+                        } else if (need > kMaxSnapshotBytes) {
+                            LOGI("SolusLlamaJNI: KV snapshot skipped (%zu bytes exceeds cap)", need);
+                        }
+                    }
                     if (is_last || solus_has_numerical_anomaly()) {
                         if (solus_has_numerical_anomaly() || !audit_logits_numerics(holder->ctx, "PROMPT_DECODE", static_cast<int>(i))) {
                             set_last_failure(SOLUS_FAILURE_NUMERICAL_INSTABILITY, -2, "Numerical anomaly after prompt decode");
+                            holder->snap_tokens.clear();
+                            holder->snap_data.clear();
                             clear_prompt_cache(holder);
                             if (on_error_method) call_jni_string_method_checked(env, callback_obj, on_error_method, "Numerical anomaly after prompt decode");
                             return -2;
@@ -2996,6 +3074,8 @@ Java_com_shounak_localmeshai_ai_LlamaCppEngine_nativeGenerateMultimodalStream(
             }
 
             if (decode_failed || aborted) {
+                holder->snap_tokens.clear();
+                holder->snap_data.clear();
                 clear_prompt_cache(holder);
                 if (last_dec_res == 2 || holder->stop_requested.load(std::memory_order_relaxed) || holder->is_closed.load(std::memory_order_relaxed)) {
                     set_last_failure(SOLUS_FAILURE_USER_STOPPED, 1, "Stopped during prompt decode");
