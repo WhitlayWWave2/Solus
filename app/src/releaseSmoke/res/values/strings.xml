@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fork-only minified test build label; only added to the release source set with -PsolusReleaseSmoke=true. -->
+    <string name="app_name">Solus Minified Test</string>
+</resources>

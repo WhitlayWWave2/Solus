@@ -7686,6 +7686,7 @@ private fun ChatBubble(
                                         }
                                     )
                                 }
+                                com.shounak.localmeshai.ui.components.BonsaiCopyDiagnosticsAction(effectiveError)
                                 val showRepoReportAction = !isRecoverableNotice &&
                                     com.shounak.localmeshai.utils.ErrorClassifier.shouldAllowRepoReportForInlineError(effectiveError)
                                 if (onRetry != null || showRepoReportAction) {

@@ -1,0 +1,114 @@
+# Fork-only test build of the MINIFIED release variant (R8 on), signed with the debug key and installed as
+# "Solus Advisor" beside the official app. It also checks that R8 kept the members LiteRT calls from native code.
+name: Release smoke APK (minified)
+
+on:
+  push:
+    branches: ['claude/project-thread-vcog4v']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Minified release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.90.0'
+      # CMake (>= 3.17) reads these from the environment, so every NDK compile goes through ccache.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: 'true'
+      CCACHE_COMPRESS: 'true'
+      CCACHE_MAXSIZE: 3G
+      # The NDK is reinstalled each run (new mtimes); key the compiler by its pinned version instead.
+      CCACHE_COMPILERCHECK: 'string:ndk-28.2.13676358'
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Initialize nested ggml submodule for stable-diffusion.cpp
+        run: git -C app/src/main/cpp/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Provision pinned NDK, CMake, ccache and shader tooling
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft* /etc/apt/sources.list.d/packages_microsoft*
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build glslang-tools libvulkan-dev ccache
+          ANDROID_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "${ANDROID_ROOT}/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          export PATH="${ANDROID_ROOT}/cmdline-tools/latest/bin:${PATH}"
+          SDKMANAGER="${ANDROID_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(which sdkmanager 2>/dev/null || echo sdkmanager)"
+          fi
+          bash tools/install-android-sdk.sh "$SDKMANAGER" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Restore native compile cache (ccache)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
+
+      - name: Restore Rust build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            app/src/main/rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('app/src/main/rust/Cargo.lock', 'app/src/main/rust/**/*.rs') }}
+          restore-keys: rust-${{ runner.os }}-
+
+      - name: Install Rust Android target
+        run: rustup toolchain install 1.90.0 --profile minimal --target aarch64-linux-android
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Feature branches must write the Gradle cache too (default is read-only off main).
+          cache-read-only: false
+
+      - name: Build minified release APK (debug-signed, .advisor id)
+        run: |
+          chmod +x gradlew
+          ccache --zero-stats
+          ./gradlew assembleRelease -PsolusReleaseSmoke=true
+          ccache --show-stats
+
+      - name: Upload release-smoke APK (direct download, not zipped)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/build/outputs/apk/release/app-release.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload R8 mapping
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-smoke-r8-mapping
+          path: app/build/outputs/mapping/release/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Check that R8 kept the LiteRT members native code calls
+        run: python3 tools/check_litert_jni_members.py app/build/outputs/mapping/release/mapping.txt

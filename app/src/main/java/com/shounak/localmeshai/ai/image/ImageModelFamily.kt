@@ -99,5 +99,6 @@ object ImageGenerationDiagnostics {
 
     /** Failures the user can act on or that are simply not supported: no crash report should be filed. */
     fun isExpected(t: Throwable): Boolean =
-        t is UnsupportedImageModelException || generateSequence(t.cause) { it.cause }.any { it is UnsupportedImageModelException }
+        t is UnsupportedImageModelException || generateSequence(t.cause) { it.cause }.any { it is UnsupportedImageModelException } ||
+            (t as? com.shounak.localmeshai.ai.image.bonsai.BonsaiStageException)?.expected == true
 }

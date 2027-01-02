@@ -14,6 +14,7 @@ import androidx.compose.animation.core.spring
 import com.shounak.localmeshai.ui.components.SlidingGlassTab
 import com.shounak.localmeshai.ui.components.SlidingGlassTabs
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.toggleable
@@ -741,7 +742,9 @@ private fun HuggingFaceImportSection(
     val totalRamGiB = remember(context) { com.shounak.localmeshai.utils.DeviceUtils.getTotalRamGB(context) }
     var previewTarget by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var showAuthorDialog by remember { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    val sortMenu = com.shounak.localmeshai.utils.rememberDropdownToggle()
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    com.shounak.localmeshai.utils.KeepKeyboardWhileDropdown(open = sortMenu.expanded, restoreFocusTo = searchFocus)
     var authorDraft by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -884,7 +887,8 @@ private fun HuggingFaceImportSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 56.dp)
-                    .padding(horizontal = 2.dp),
+                    .padding(horizontal = 2.dp)
+                    .focusRequester(searchFocus),
                 label = { Text("Search name, owner/repo, or URL") },
                 leadingIcon = {
                     Icon(
@@ -950,7 +954,7 @@ private fun HuggingFaceImportSection(
                             border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { showSortMenu = true }
+                                .clickable { sortMenu.toggle() }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -966,8 +970,8 @@ private fun HuggingFaceImportSection(
                             }
                         }
                         com.shounak.localmeshai.utils.GlassDropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false },
+                            expanded = sortMenu.expanded,
+                            onDismissRequest = { sortMenu.dismiss() },
                             hazeState = hazeState
                         ) {
                             com.shounak.localmeshai.utils.HfSearchSort.entries.forEach { option ->
@@ -980,7 +984,7 @@ private fun HuggingFaceImportSection(
                                         )
                                     },
                                     onClick = {
-                                        showSortMenu = false
+                                        sortMenu.dismiss()
                                         mainViewModel.updateHfSearchSort(option)
                                     }
                                 )

@@ -719,6 +719,7 @@ class LlamaCppEngine @VisibleForTesting internal constructor(
 
         init {
             try {
+                com.shounak.localmeshai.utils.NativeTerminateHandling.keepOriginalAbortMessage()
                 System.loadLibrary("solus_llama")
                 isLibraryLoaded = true
                 safeLogI("Successfully loaded native libsolus_llama.so")

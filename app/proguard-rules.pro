@@ -42,6 +42,10 @@
 # Google LiteRT-LM & MediaPipe Tasks
 # --------------------------------------------------------------------
 -keep class com.google.ai.edge.litertlm.** { *; }
+# LiteRT's native library (libLiteRt.so) builds Java objects through JNI, e.g. TensorBufferRequirements(int[], int, int[]).
+# Kotlin never calls those constructors, so R8 removed them and Bonsai Image aborted with NoSuchMethodError (#113-#115).
+# tools/check_litert_jni_members.py fails the release smoke build if this regresses.
+-keep class com.google.ai.edge.litert.** { *; }
 -keep class com.google.mediapipe.tasks.genai.** { *; }
 -keep class com.google.mediapipe.framework.** { *; }
 -dontwarn com.google.auto.value.extension.memoized.**

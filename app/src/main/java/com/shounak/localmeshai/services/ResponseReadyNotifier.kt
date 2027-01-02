@@ -24,7 +24,9 @@ import com.shounak.localmeshai.utils.ModelOutputSanitizer
  * permission, and it uses its own channel so it can be muted independently.
  */
 object ResponseReadyNotifier {
-    const val CHANNEL_ID = "response_ready_channel"
+    const val CHANNEL_ID = "response_ready_high"
+    /** Earlier channel (default importance); Android never raises an existing channel, so it is replaced. */
+    private const val LEGACY_CHANNEL_ID = "response_ready_channel"
     const val EXTRA_OPEN_CHAT_SESSION_ID = "extra_open_chat_session_id"
     private const val NOTIFICATION_ID_BASE = 4400
     private const val MAX_BODY_CHARS = 140
@@ -86,7 +88,7 @@ object ResponseReadyNotifier {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
             .setContentIntent(pending)
@@ -100,9 +102,12 @@ object ResponseReadyNotifier {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun ensureChannel(manager: NotificationManager) {
+        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+            runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
+        }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Replies", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(CHANNEL_ID, "Replies", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Tells you when a reply finishes while Solus is in the background"
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             }

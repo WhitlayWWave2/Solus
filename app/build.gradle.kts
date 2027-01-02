@@ -125,7 +125,17 @@ android {
     }
 
     val debugKeystoreFile = file("${rootDir}/debug.keystore")
+    // Test key for the minified fork test build only (never Shounak's release key).
+    val releaseSmokeKeystoreFile = file("${rootDir}/release-smoke.keystore")
     signingConfigs {
+        if (releaseSmokeKeystoreFile.isFile) {
+            create("releaseSmoke") {
+                storeFile = releaseSmokeKeystoreFile
+                storePassword = "android"
+                keyAlias = "smokekey"
+                keyPassword = "android"
+            }
+        }
         if (debugKeystoreFile.isFile) {
             create("debugConfig") {
                 storeFile = debugKeystoreFile
@@ -164,10 +174,17 @@ android {
             }
         }
         release {
-            if (isReleaseSmoke && debugKeystoreFile.isFile) {
-                signingConfig = signingConfigs.findByName("debugConfig")
+            if (isReleaseSmoke && (releaseSmokeKeystoreFile.isFile || debugKeystoreFile.isFile)) {
+                signingConfig = signingConfigs.findByName("releaseSmoke") ?: signingConfigs.findByName("debugConfig")
             } else if (keystorePropertiesFile.isFile) {
                 signingConfig = signingConfigs.getByName("release")
+            }
+            if (isReleaseSmoke) {
+                // Fork-only minified test build: its own id, name and key, so it installs beside the official app
+                // and beside Solus Advisor without removing either.
+                applicationIdSuffix = ".minitest"
+                versionNameSuffix = "-minified-test"
+                sourceSets.getByName("release").res.srcDir("src/releaseSmoke/res")
             }
             isMinifyEnabled = true
             isShrinkResources = true

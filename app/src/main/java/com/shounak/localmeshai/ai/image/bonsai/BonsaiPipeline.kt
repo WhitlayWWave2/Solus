@@ -223,7 +223,8 @@ class BonsaiPipeline(private val modelsDir: File, private val meta: JSONObject) 
         size: Int = 256,
         threads: Int = DEFAULT_THREADS,
         status: (String) -> Unit = {},
-        progress: (Progress) -> Unit = {}
+        progress: (Progress) -> Unit = {},
+        onStage: (BonsaiStage, String) -> Unit = { _, _ -> }
     ): Result {
         require(steps >= 1) { "steps must be >= 1: $steps" }
         val grid = BonsaiMath.gridFor(size)
@@ -240,6 +241,7 @@ class BonsaiPipeline(private val modelsDir: File, private val meta: JSONObject) 
 
         // Stage 1: Tokenize + Text Encoder
         progress(Progress.TextEncoder)
+        onStage(BonsaiStage.Tokenizer, "")
         var t = System.nanoTime()
         val enc = tokenizer.encodePrompt(prompt)
         tm.tokenizeMs = msSince(t)
@@ -247,9 +249,11 @@ class BonsaiPipeline(private val modelsDir: File, private val meta: JSONObject) 
         status("Tokens: ${enc.promptTokenCount} / ${PromptRules.MAX_BODY_TOKENS} ($attentionTokens attended)")
         checkCancel()
 
-        val embeds = Graph(textencPath!!, threads, 2).runThenClose({ tm.textencCloseMs = it }) { te ->
+        onStage(BonsaiStage.TextEncoderLoad, textencPath!!.name)
+        val embeds = Graph(textencPath, threads, 2).runThenClose({ tm.textencCloseMs = it }) { te ->
             tm.textencLoadMs = te.loadMs
             checkCancel()
+            onStage(BonsaiStage.TextEncoder, "")
             val tr = System.nanoTime()
             val e = te.run(listOf(enc.ids, enc.mask), BonsaiMath.SEQ * 7680)
             tm.textencRunMs = msSince(tr)
@@ -267,13 +271,15 @@ class BonsaiPipeline(private val modelsDir: File, private val meta: JSONObject) 
         val imgIds = BonsaiMath.imgIds(grid)
         val txtIds = BonsaiMath.txtIds()
 
-        Graph(ditPath!!, threads, 5).runThenClose({ tm.ditCloseMs = it }) { dit ->
+        onStage(BonsaiStage.DitLoad, ditPath!!.name)
+        Graph(ditPath, threads, 5).runThenClose({ tm.ditCloseMs = it }) { dit ->
             tm.ditLoadMs = dit.loadMs
             status(String.format(Locale.US, "DiT loaded %.1fs (%s)", dit.loadMs / 1e3, ditPath.name))
             progress(Progress.DitLoaded(dit.loadMs))
             for (k in 0 until steps) {
                 checkCancel()
                 progress(Progress.Step(k + 1, steps))
+                onStage(BonsaiStage.Dit, "step ${k + 1}/$steps")
                 val ts = System.nanoTime()
                 val v = dit.run(
                     listOf(lat, embeds, floatArrayOf(sigmas[k]), imgIds, txtIds),
@@ -296,8 +302,10 @@ class BonsaiPipeline(private val modelsDir: File, private val meta: JSONObject) 
         tm.unpatchifyMs = msSince(t)
         val plane = size * size
         val rgb = ByteArray(plane * 3)
-        Graph(vaePath!!, threads, 1).runThenClose({ tm.vaeCloseMs = it }) { vae ->
+        onStage(BonsaiStage.VaeLoad, vaePath!!.name)
+        Graph(vaePath, threads, 1).runThenClose({ tm.vaeCloseMs = it }) { vae ->
             tm.vaeLoadMs = vae.loadMs
+            onStage(BonsaiStage.Vae, "")
             val tv = System.nanoTime()
             val y = vae.run(listOf(z), 3 * plane)
             tm.vaeRunMs = msSince(tv)
