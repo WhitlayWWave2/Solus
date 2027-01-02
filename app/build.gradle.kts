@@ -86,8 +86,8 @@ android {
         applicationId = "com.shounak.localmeshai"
         minSdk = 30
         targetSdk = 37
-        versionCode = 19
-        versionName = "7.26.0"
+        versionCode = 21
+        versionName = "7.27.1"
         buildConfigField("String", "NATIVE_BUILD_ID", "\"$nativeSourceDigest\"")
         buildConfigField("String", "LITERT_RUNTIME_VERSION", "\"${libs.versions.litertLm.get()}\"")
         buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "true")

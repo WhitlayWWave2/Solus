@@ -293,7 +293,8 @@ fun SettingsDialog(
             decorFitsSystemWindows = false
         ),
         hostDimAlpha = 0.28f,
-        transparentWindowBackground = false
+        transparentWindowBackground = false,
+        applySystemInsets = false
     ) {
         val window = (androidx.compose.ui.platform.LocalView.current.parent as?
             androidx.compose.ui.window.DialogWindowProvider)?.window
@@ -994,7 +995,18 @@ fun SettingsDialog(
                                             color = colors.onSurfaceVariant.copy(alpha = 0.85f)
                                         )
 
+                                        var lastPersonaCategory = ""
                                         defaultPersonas.forEach { persona ->
+                                            if (persona.category != lastPersonaCategory) {
+                                                lastPersonaCategory = persona.category
+                                                Text(
+                                                    text = com.shounak.localmeshai.ai.tools.StarterCategories.find(persona.category)?.label ?: persona.category,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.onSurfaceVariant,
+                                                    modifier = Modifier.padding(top = 6.dp)
+                                                )
+                                            }
                                             val isSelected = persona.id == settingsData.selectedPersonaId
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
@@ -1181,6 +1193,12 @@ fun SettingsDialog(
                                                 }
                                             }
                                         )
+                                        SettingsSwitchRow(
+                                            title = "Ask before sensitive tools",
+                                            subtitle = "Show Allow/Deny buttons in the chat before MCP, JavaScript, web search or image tools run",
+                                            checked = settingsData.askBeforeSensitiveTools,
+                                            onCheckedChange = { enabled -> appSettings.updateSettings { it.copy(askBeforeSensitiveTools = enabled) } }
+                                        )
                                         com.shounak.localmeshai.utils.SolusGlassOutlinedButton(
                                             onClick = { showToolSkills = true },
                                             modifier = Modifier.fillMaxWidth()
@@ -1188,6 +1206,9 @@ fun SettingsDialog(
                                             Text("Manage tool skills")
                                         }
                                     }
+                                    StarterProfileSection(hazeState = hazeState)
+                                    com.shounak.localmeshai.features.WorkspaceHardwareSection(hazeState = hazeState)
+                                    com.shounak.localmeshai.features.WorkspaceSelfLearningSection(hazeState = hazeState)
                                     WorkspaceMcpClientSection(hazeState = hazeState)
                                 }
 
@@ -2505,13 +2526,14 @@ fun SettingsDialog(
                                                     title = "What is new",
                                                     onClick = {
                                                         activeAboutDialog = Triple(
-                                                            "What is New in Solus v7.26.0",
-                                                            "• Deep LiteRT-LM Speed Optimizations: Reuses the real conversation for prefill instead of a throwaway warmup, persists speed-tuner receipts across rebuilds, compacts tool schemas, moves cache cleanup off load/close, adds an O(1) stream fast path, fixes blank answers after web_search, and adds more pre-generation wait messages.\n\n" +
-                                                            "• Syntax-Highlighted Code & Clickable Links: Shared Aurora Glass code blocks now identify and highlight 35+ languages (JavaScript, TypeScript, Bash, Shell, CMD, PowerShell, Rust, Python, Kotlin, etc.), including tilde and nested fences. Bare domains like example.com, www. links, URLs, and inline-code domains open safely in your browser.\n\n" +
-                                                            "• Live HF Download Badges & Repository Files Viewer: Queued Hugging Face files show live Downloading % (with progress bar) and Paused pills. Companion files persist in a collapsible Repository Files drawer and open instantaneously in a full-screen viewer with long-tap selection, Copy, HF Repo link, and Open with.\n\n" +
-                                                            "• Glass Update Available Dialog & Quiet Reminders: New blurred Aurora Glass update dialog with full Markdown, links, tables, and images; update notifications are throttled to once every 3 days instead of firing on every app open.\n\n" +
-                                                            "• Multi-Select Chat Deletion & Opt-In Tools/Skills: Batch-delete multiple chats in the History sidebar. Tool calling and all skills now default to OFF (enabling a skill turns Tool calling on; turning Tool calling off clears all skills).\n\n" +
-                                                            "• Security, ETAs & Reliability Fixes: Security checks on local & HF imports, smoothed average ETAs, friendly network errors, fixed Loading/backend-switch indicators, suppressed date/time placeholders during streaming, dependency security patches (serde_json 1.0.157 & llama.cpp), cold-start-only splash, and a 68-file Kotlin/Rust/C++ stability pass.",
+                                                            "What is New in Solus v7.27.1",
+                                                            "• Skills, MCP and connected hardware: Install SKILL.md skills, connect MCP servers and use USB or Bluetooth LE devices, with permission prompts for sensitive tools. These tools run only when Tool calling is on.\n\n" +
+                                                            "• Starter profiles: Pick a category and a profile on the welcome screen to start with a matching set of tools, skills and MCP servers.\n\n" +
+                                                            "• Skill and memory proposals: An optional setting, off by default, lets the model suggest saving a skill or a memory. Nothing is saved unless you allow it.\n\n" +
+                                                            "• Background reply notifications: Solus notifies you when a reply finishes or fails while the app is in the background; tap to open that chat.\n\n" +
+                                                            "• Tool calling is now the master switch: With it off, no tool runs, including web search and MCP. Control tokens are hidden, and a stalled reply ends with an error instead of generating forever.\n\n" +
+                                                            "• Image models: Bonsai Image models load as image models, a selected image model no longer falls back to MiniT2I, non-MiniT2I ONNX models show a clear message, and failures report more detail.\n\n" +
+                                                            "• Interface fixes: Update and welcome dialogs stay inside the system bars, Back goes up one level in Add Model, chats with an unsent draft show a pencil, and model weight files no longer show Open.",
                                                             null
                                                         )
                                                     }
