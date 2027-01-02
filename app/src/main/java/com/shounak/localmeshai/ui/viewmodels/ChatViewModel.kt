@@ -3777,6 +3777,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     timing.formatMetricsSummary(m)
                 } ?: timing.detailedSummary(requestId, targetSessionId ?: "")
                 Log.i("ChatLatency", "backend=${inferenceManager.activeBackendDisplayName} $finalMetricsStr")
+                com.shounak.localmeshai.ai.TtftReport.add("model=${currentModelName.replace(' ', '_')} backend=${inferenceManager.activeBackendDisplayName.replace(' ', '_')} $finalMetricsStr")
                 com.shounak.localmeshai.ai.TtftLog.d("chat request backend=${inferenceManager.activeBackendDisplayName.replace(' ', '_')} $finalMetricsStr")
                 // Images queued by generate_image run after the reply. A user stop has already cleared the queue.
                 val queuedImages = com.shounak.localmeshai.ai.tools.PendingImageQueue.close(targetSessionId.orEmpty())

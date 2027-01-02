@@ -149,7 +149,13 @@ fun InferenceTelemetryBar(
 
             if (!isNoModel && !prioritizeStatus && lastInferenceMs > 0L) {
                 Text(text = "·", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569), maxLines = 1)
+                val latencyContext = androidx.compose.ui.platform.LocalContext.current
                 Row(
+                    modifier = Modifier.clickable {
+                        val clipboard = latencyContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Solus timings", com.shounak.localmeshai.ai.TtftReport.text(latencyContext)))
+                        android.widget.Toast.makeText(latencyContext, "Timings copied", android.widget.Toast.LENGTH_SHORT).show()
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
