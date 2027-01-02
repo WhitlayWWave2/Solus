@@ -11,6 +11,12 @@ class InferenceTiming(private val clock: () -> Long = System::nanoTime) {
     private var memoryChars = -1
     private var toolChars = -1
     private var ragChars = -1
+    private var pathNotes = ""
+
+    /** Short non-content markers such as "toolPassMs=28000 toolFallback=empty" appended to the latency summary. */
+    @Synchronized fun recordPathNote(note: String) {
+        pathNotes = if (pathNotes.isEmpty()) note else "$pathNotes $note"
+    }
 
     @Synchronized fun recordRuntime(request: Int, threads: Int, backend: String, promptChars: Int, warmupMs: Long) {
         val threadLabel = when (threads) { 0 -> "gpu_managed"; -1 -> "runtime_default"; else -> threads.toString() }
@@ -239,6 +245,7 @@ class InferenceTiming(private val clock: () -> Long = System::nanoTime) {
             "firstTokMs=${m.firstTokenLatencyMs ?: -1} firstVisMs=${m.firstVisibleTextLatencyMs ?: -1} " +
             "decodeMs=${m.decodeDurationMs ?: -1} toks=${m.generatedTokens ?: 0} " +
             "tok/s=${m.decodeThroughputTokPerSec?.let { "%.1f".format(it) } ?: "N/A"} $runtimeDetails " +
-            "systemChars=$systemChars memoryChars=$memoryChars toolsChars=$toolChars ragChars=$ragChars"
+            "systemChars=$systemChars memoryChars=$memoryChars toolsChars=$toolChars ragChars=$ragChars" +
+            if (pathNotes.isEmpty()) "" else " $pathNotes"
     }
 }

@@ -2107,6 +2107,7 @@ class ChatInferenceManager(context: Context) {
         var pendingToolHistory: org.json.JSONArray? = null
         try {
             ggufToolRecorder.clear()
+            val toolPassStartNanos = TtftLog.now()
             if (ggufConversationHasTools && mediaInputs.isEmpty() &&
                 com.shounak.localmeshai.ai.tools.ToolTurnPolicy.needsTools(messages)) {
                 val toolStream = com.shounak.localmeshai.ai.tools.GgufToolTurnStream(
@@ -2178,8 +2179,10 @@ class ChatInferenceManager(context: Context) {
                     val toolContent = toolResult.optString("content", "")
                     val toolReasoning = toolResult.optString("reasoning_content", "")
                     if (toolContent.isNotBlank() || toolReasoning.isNotBlank() || ggufToolRecorder.snapshot().isNotEmpty()) {
+                        timing?.recordPathNote("path=tools toolPassMs=${TtftLog.elapsedMs(toolPassStartNanos)}")
                         return toolContent
                     }
+                    timing?.recordPathNote("path=tools_then_plain toolFallback=empty toolPassMs=${TtftLog.elapsedMs(toolPassStartNanos)}")
                     Log.w(TAG, "GGUF tool turn returned empty content and reasoning; retrying as ordinary chat")
                     toolStream.clear()
                     pendingToolHistory = null
@@ -2193,6 +2196,7 @@ class ChatInferenceManager(context: Context) {
                     if (ggufToolRecorder.snapshot().isNotEmpty()) throw failure
                     toolStream.clear()
                     pendingToolHistory = null
+                    timing?.recordPathNote("path=tools_then_plain toolFallback=error:${failure.javaClass.simpleName} toolPassMs=${TtftLog.elapsedMs(toolPassStartNanos)}")
                     Log.w(TAG, "GGUF tools unavailable for this turn; retrying as ordinary chat", failure)
                 }
             }

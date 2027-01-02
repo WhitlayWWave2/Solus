@@ -5,7 +5,10 @@ internal object ToolTurnPolicy {
     private val greetings = setOf(
         "hi", "hi there", "hello", "hello there", "hey", "hey there",
         "yo", "sup", "howdy", "greetings",
-        "good morning", "good afternoon", "good evening"
+        "good morning", "good afternoon", "good evening",
+        "hola", "hola que tal", "que tal", "buenas", "buenos dias", "buenas tardes", "buenas noches",
+        "how are you", "how are you doing", "what's up", "whats up",
+        "thanks", "thank you", "gracias", "ok", "okay", "bye", "goodbye", "adios"
     )
 
     fun needsTools(messages: List<Pair<String, String>>): Boolean {

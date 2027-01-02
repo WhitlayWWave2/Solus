@@ -5905,6 +5905,7 @@ private fun ChatTopControlsOverlay(
         val effectiveLastInferenceMs = when {
             effectiveSupportsAttachments && visionLastInferenceMs > 0L -> visionLastInferenceMs
             !effectiveSupportsAttachments && chatLastInferenceMs > 0L -> chatLastInferenceMs
+            latestMessageMetrics?.firstVisibleTextLatencyMs != null && latestMessageMetrics.firstVisibleTextLatencyMs > 0L -> latestMessageMetrics.firstVisibleTextLatencyMs
             latestMessageMetrics?.firstTokenLatencyMs != null && latestMessageMetrics.firstTokenLatencyMs > 0L -> latestMessageMetrics.firstTokenLatencyMs
             effectiveSupportsAttachments -> visionLastInferenceMs
             else -> chatLastInferenceMs

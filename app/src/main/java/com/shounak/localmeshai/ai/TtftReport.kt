@@ -26,7 +26,7 @@ object TtftReport {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: "?"
         val header = "Solus $version | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} | SoC ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE}"
-        val legend = "Fields: firstTokMs = send to first token (shown in header); ackMs/prepMs/queueMs/loadMs = app-side waits; " +
+        val legend = "Fields: firstVisMs = send to first visible text (shown in header); firstTokMs = send to first generated token; path/toolPassMs/toolFallback = whether a tool pass ran and how long it took; ackMs/prepMs/queueMs/loadMs = app-side waits; " +
             "prefillMs = native prompt processing; promptToks/reusedToks/evalToks = prompt size, cache hits, tokens processed; " +
             "systemChars/memoryChars/toolsChars/ragChars = prompt parts."
         return buildString {
