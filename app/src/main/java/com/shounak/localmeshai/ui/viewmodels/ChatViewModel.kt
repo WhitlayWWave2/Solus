@@ -3659,7 +3659,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
-                    _lastInferenceTime.value = execResult.metrics?.decodeDurationMs ?: 0L
+                    _lastInferenceTime.value = execResult.metrics?.let { it.firstTokenLatencyMs ?: it.firstVisibleTextLatencyMs } ?: 0L
                     _tokensPerSecond.value = execResult.metrics?.decodeThroughputTokPerSec?.toFloat() ?: 0f
                 }
             } catch (exception: CancellationException) {

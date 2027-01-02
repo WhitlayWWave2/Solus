@@ -2128,7 +2128,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                                 responseFormatVersion = 1,
                                 modelName = messages[assistantIndex].modelName ?: currentModelName.takeIf { it.isNotBlank() }
                             )
-                            _lastInferenceTime.value = execResult.metrics?.decodeDurationMs ?: 0L
+                            _lastInferenceTime.value = execResult.metrics?.let { it.firstTokenLatencyMs ?: it.firstVisibleTextLatencyMs } ?: 0L
                             _tokensPerSecond.value = execResult.metrics?.decodeThroughputTokPerSec?.toFloat() ?: 0f
                             voiceStreamingObserver?.onLlmTurnFinished(
                                 requestId = requestId,
@@ -2571,7 +2571,7 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
             messages.add(VisionChatMessage(session.answer, false, null))
         }
         val lastAssistant = messages.lastOrNull { !it.isUser && it.metrics != null }
-        _lastInferenceTime.value = lastAssistant?.metrics?.decodeDurationMs ?: 0L
+        _lastInferenceTime.value = lastAssistant?.metrics?.let { it.firstTokenLatencyMs ?: it.firstVisibleTextLatencyMs } ?: 0L
         _tokensPerSecond.value = lastAssistant?.metrics?.decodeThroughputTokPerSec?.toFloat() ?: 0f
         return session
     }
