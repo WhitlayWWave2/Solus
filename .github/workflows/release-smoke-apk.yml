@@ -3,6 +3,8 @@
 name: Release smoke APK (minified)
 
 on:
+  push:
+    branches: ['claude/project-thread-vcog4v']
   workflow_dispatch:
 
 permissions:
