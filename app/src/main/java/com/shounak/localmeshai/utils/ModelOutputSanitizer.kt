@@ -50,7 +50,7 @@ object ModelOutputSanitizer {
         // <|python_tag|> introduces a tool call (code/JSON for a tool), never user-visible text. A tool
         // call that reaches the visible answer (for example with tools off) is dropped with its payload.
         val visible = text.substringBefore(PYTHON_TAG)
-        val withoutSpecialTokens = specialTokenRegex.replace(visible, "")
+        val withoutSpecialTokens = ToolMarkupStripper.strip(specialTokenRegex.replace(visible, ""))
         val decoded = decodeByteLevelArtifacts(withoutSpecialTokens)
         val withoutReplacementChars = decoded.replace("\uFFFD", "")
         val stripped = stripDanglingArtifacts(withoutReplacementChars).trimEnd()
@@ -72,6 +72,8 @@ object ModelOutputSanitizer {
      * and the full token is stripped by [clean].
      */
     fun holdIncompleteSpecialToken(text: String): String {
+        val afterTools = ToolMarkupStripper.holdIncompleteTail(text)
+        if (afterTools.length != text.length) return afterTools
         if (!text.contains('<')) return text
         val match = incompleteSpecialTokenTailRegex.find(text) ?: return text
         // Only hold something that already looks like a "<|...|>" token. A reply that ends in a
